@@ -151,7 +151,8 @@ export class RequestHandler {
         auth,
         thinking,
         showToast,
-        this.config.history_image_turns
+        this.config.history_image_turns,
+        this.config.history_document_turns
       )
 
       const apiTimestamp = this.config.enable_log_api_request ? logger.getTimestamp() : null
@@ -296,7 +297,8 @@ export class RequestHandler {
     auth: KiroAuthDetails,
     thinking: ThinkingRequest,
     showToast?: (message: string, variant: 'info' | 'warning' | 'success' | 'error') => void,
-    historyImageTurns = 0
+    historyImageTurns = 0,
+    historyDocumentTurns = 0
   ): SdkPreparedRequest {
     return transformToSdkRequest(
       body,
@@ -308,7 +310,8 @@ export class RequestHandler {
         effort: this.config.effort,
         autoEffortMapping: this.config.auto_effort_mapping
       },
-      historyImageTurns
+      historyImageTurns,
+      historyDocumentTurns
     )
   }
 

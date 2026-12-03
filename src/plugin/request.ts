@@ -17,6 +17,7 @@ import {
   createToolNameRegistry,
   deduplicateToolResults
 } from '../infrastructure/transformers/tool-transformer.js'
+import { convertDocumentsToKiroFormat, extractAllDocuments } from './document-handler.js'
 import { resolveModelRequestFields } from './effort.js'
 import {
   convertImagesToKiroFormat,
@@ -54,7 +55,8 @@ function buildCodeWhispererRequest(
   think = false,
   budget = 20000,
   showToast?: ToastFunction,
-  historyImageTurns = 0
+  historyImageTurns = 0,
+  historyDocumentTurns = 0
 ): TransformResult {
   const req = typeof body === 'string' ? JSON.parse(body) : body
   const { messages, tools, system } = req
@@ -78,7 +80,7 @@ function buildCodeWhispererRequest(
   const normalizedTools = Array.isArray(tools) ? tools : []
   const toolNameRegistry = createToolNameRegistry(normalizedTools)
   const cwTools = convertToolsToCodeWhisperer(normalizedTools, toolNameRegistry)
-  let history = buildHistory(msgs, resolved, historyImageTurns)
+  let history = buildHistory(msgs, resolved, historyImageTurns, historyDocumentTurns)
 
   const curMsg = msgs[msgs.length - 1]
   if (!curMsg) throw new Error('Empty')
@@ -110,6 +112,7 @@ function buildCodeWhispererRequest(
   let curContent = ''
   const curTrs: any[] = []
   const curImgs: any[] = []
+  const curDocs: any[] = []
 
   if (curMsg.role === 'assistant') {
     const arm: any = { content: '' }
@@ -184,6 +187,15 @@ function buildCodeWhispererRequest(
         curImgs.push(...images)
         if (omitted > 0) {
           curContent += `\n\n[${omitted} image(s) omitted due to API limits]`
+        }
+      }
+
+      const unifiedDocuments = extractAllDocuments(curMsg.content)
+      if (unifiedDocuments.length > 0) {
+        const { documents, omitted } = convertDocumentsToKiroFormat(unifiedDocuments)
+        curDocs.push(...documents)
+        if (omitted > 0) {
+          curContent += `\n\n[${omitted} document(s) omitted due to API limits]`
         }
       }
     } else curContent = getContentText(curMsg)
@@ -264,6 +276,7 @@ function buildCodeWhispererRequest(
   if (uim) {
     uim.content = curContent
     if (curImgs.length) uim.images = curImgs
+    if (curDocs.length) uim.documents = curDocs
     const ctx: any = {}
     if (finalCurTrs.length) ctx.toolResults = deduplicateToolResults(finalCurTrs)
     if (cwTools.length) ctx.tools = cwTools
@@ -304,7 +317,8 @@ export function transformToSdkRequest(
   thinking: ThinkingRequest = { kind: 'default' },
   showToast?: ToastFunction,
   effortConfig?: EffortConfig,
-  historyImageTurns = 0
+  historyImageTurns = 0,
+  historyDocumentTurns = 0
 ): SdkPreparedRequest {
   const resolvedModel = resolveKiroModel(model)
   // Models with a native thinking schema are steered through
@@ -319,7 +333,8 @@ export function transformToSdkRequest(
     promptThinking,
     thinking.kind === 'on' ? thinking.budget : undefined,
     showToast,
-    historyImageTurns
+    historyImageTurns,
+    historyDocumentTurns
   )
 
   const modelRequestFields = resolveModelRequestFields(

@@ -7,12 +7,13 @@ import type { KiroAuthDetails, ThinkingType } from './types'
 // before the model picker is usable, not what the network might need.
 const REQUEST_TIMEOUT_MS = 10_000
 
-export type Modality = 'text' | 'image'
+export type Modality = 'text' | 'image' | 'pdf'
 
 /** Kiro's input type names, mapped to the OpenCode modality names. */
 const INPUT_MODALITIES: Readonly<Record<string, Modality>> = {
   TEXT: 'text',
-  IMAGE: 'image'
+  IMAGE: 'image',
+  PDF: 'pdf'
 }
 
 const DEFAULT_RATE = 1
@@ -262,6 +263,20 @@ export function getCatalog(): readonly KiroModel[] {
 /** Look a model up by its Kiro ID, e.g. `claude-opus-5.5`. */
 export function getCatalogModel(kiroModelID: string): KiroModel | undefined {
   return byID.get(kiroModelID)
+}
+
+/**
+ * Whether Kiro accepts PDF documents for this model.
+ *
+ * `ListAvailableModels` only advertises TEXT and IMAGE, so this cannot be read
+ * from the catalog. The families below were checked against the live API; an
+ * unknown model is left without PDF support rather than sending a document Kiro
+ * will reject with DOCUMENT_MODEL_NOT_SUPPORTED.
+ */
+export function modelSupportsDocuments(kiroModelID: string): boolean {
+  return (
+    kiroModelID === 'auto' || kiroModelID.startsWith('claude-') || kiroModelID.startsWith('gpt-')
+  )
 }
 
 /** Replace the active catalog. Exposed for the loader and for tests. */

@@ -91,6 +91,15 @@ export const KiroConfigSchema = z.object({
   history_image_turns: z.number().int().min(0).max(100).default(0),
 
   /**
+   * How many recent user turns keep their documents in the replayed history.
+   * Zero keeps all documents; 1 keeps only the current turn, 2 the current and
+   * previous turn, and so on. Dropped documents are replaced by a text note.
+   *
+   * PDFs are large, so a low value cuts input credits on long document sessions.
+   */
+  history_document_turns: z.number().int().min(0).max(100).default(0),
+
+  /**
    * Kiro requests allowed in flight at once. The old global serialization
    * matched single-account pacing, but stalls parallel subagents. A small
    * limit keeps concurrency while leaving the 429 retry path in control.
@@ -136,6 +145,7 @@ export const DEFAULT_CONFIG: KiroConfig = {
   auto_sync_kiro_cli: true,
   enable_log_api_request: false,
   history_image_turns: 0,
+  history_document_turns: 0,
   max_concurrent_requests: 2,
   auto_effort_mapping: true,
   web_search_enabled: true

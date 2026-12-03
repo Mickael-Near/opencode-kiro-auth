@@ -1,4 +1,5 @@
 import { KIRO_CONSTANTS } from '../../constants.js'
+import { convertDocumentsToKiroFormat, extractAllDocuments } from '../../plugin/document-handler.js'
 import {
   convertImagesToKiroFormat,
   extractAllImages,
@@ -56,26 +57,28 @@ export function collapseAgenticLoops(history: CodeWhispererMessage[]): CodeWhisp
 }
 
 /**
- * Indices of the user messages whose images stay attached to history.
- * `historyImageTurns` counts user turns from the end, the current turn included.
- * Zero keeps every image, preserving the historical behaviour.
+ * Indices of the user messages whose attachments stay in history.
+ * `turns` counts user turns from the end, the current turn included.
+ * Zero keeps every attachment, preserving the historical behaviour.
  */
-function imageTurnWindow(msgs: any[], historyImageTurns: number): Set<number> | null {
-  if (historyImageTurns <= 0) return null
+function recentUserTurns(msgs: any[], turns: number): Set<number> | null {
+  if (turns <= 0) return null
 
   const userIndices: number[] = []
   for (let i = 0; i < msgs.length; i++) {
     if (msgs[i]?.role === 'user') userIndices.push(i)
   }
-  return new Set(userIndices.slice(Math.max(0, userIndices.length - historyImageTurns)))
+  return new Set(userIndices.slice(Math.max(0, userIndices.length - turns)))
 }
 
 export function buildHistory(
   msgs: any[],
   resolved: string,
-  historyImageTurns = 0
+  historyImageTurns = 0,
+  historyDocumentTurns = 0
 ): CodeWhispererMessage[] {
-  const imageTurns = imageTurnWindow(msgs, historyImageTurns)
+  const imageTurns = recentUserTurns(msgs, historyImageTurns)
+  const documentTurns = recentUserTurns(msgs, historyDocumentTurns)
   let history: CodeWhispererMessage[] = []
   for (let i = 0; i < msgs.length - 1; i++) {
     const m = msgs[i]
@@ -106,6 +109,19 @@ export function buildHistory(
             uim.images = images
             if (omitted > 0) {
               uim.content += `\n\n[${omitted} image(s) omitted due to API limits]`
+            }
+          }
+        }
+
+        const unifiedDocuments = extractAllDocuments(m.content)
+        if (unifiedDocuments.length > 0) {
+          if (documentTurns !== null && !documentTurns.has(i)) {
+            uim.content += `\n\n[${unifiedDocuments.length} document(s) omitted from history]`
+          } else {
+            const { documents, omitted } = convertDocumentsToKiroFormat(unifiedDocuments)
+            uim.documents = documents
+            if (omitted > 0) {
+              uim.content += `\n\n[${omitted} document(s) omitted due to API limits]`
             }
           }
         }

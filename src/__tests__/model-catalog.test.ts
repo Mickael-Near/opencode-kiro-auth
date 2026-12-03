@@ -5,7 +5,8 @@ import {
   FALLBACK_CATALOG,
   getCatalog,
   getCatalogModel,
-  loadCatalog
+  loadCatalog,
+  modelSupportsDocuments
 } from '../plugin/model-catalog.js'
 import type { KiroAuthDetails } from '../plugin/types.js'
 
@@ -69,6 +70,14 @@ describe('fallback catalog', () => {
   test('is the catalog before any load', () => {
     expect(getCatalog()).toBe(FALLBACK_CATALOG)
     expect(getCatalogModel('claude-opus-5')?.name).toBe('Claude Opus 5')
+  })
+
+  test('declares PDF support on the model families that accept documents', () => {
+    expect(modelSupportsDocuments('auto')).toBe(true)
+    expect(modelSupportsDocuments('claude-sonnet-4.6')).toBe(true)
+    expect(modelSupportsDocuments('gpt-5.6-luna')).toBe(true)
+    expect(modelSupportsDocuments('deepseek-3.2')).toBe(false)
+    expect(modelSupportsDocuments('glm-5')).toBe(false)
   })
 
   test('declares effort levels only on models Kiro gives a thinking schema', () => {

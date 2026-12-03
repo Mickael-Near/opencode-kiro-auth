@@ -19,7 +19,7 @@ interface ImageConversionResult {
 }
 
 /** Decode base64 to a plain Uint8Array (NOT Buffer) to avoid Buffer.toJSON() trap. */
-function base64ToUint8Array(b64: string): Uint8Array {
+export function base64ToUint8Array(b64: string): Uint8Array {
   const bin = atob(b64)
   const arr = new Uint8Array(bin.length)
   for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)

@@ -1,6 +1,6 @@
 import { Model, Provider } from '@opencode/plugin'
 import { THINKING_BUDGETS, THINKING_OFF_BUDGET } from './effort.js'
-import { getCatalog, type KiroModel } from './model-catalog.js'
+import { getCatalog, modelSupportsDocuments, type KiroModel } from './model-catalog.js'
 import { toOpenCodeModelID } from './models.js'
 
 const OFF_VARIANT = 'off'
@@ -35,7 +35,7 @@ function createModel(providerID: Provider.ID, model: KiroModel): Model.Info {
     limit: { ...model.limit },
     capabilities: {
       tools: true,
-      input: [...model.input],
+      input: modelInputModalities(model),
       output: ['text']
     },
     ...(variants.length > 0
@@ -45,6 +45,17 @@ function createModel(providerID: Provider.ID, model: KiroModel): Model.Info {
         }
       : {})
   }
+}
+
+/**
+ * OpenCode gates PDF attachments on the model's input modalities. Kiro's model
+ * list only reports TEXT and IMAGE, so PDF is added for the families that accept
+ * documents even though Kiro does not advertise it.
+ */
+function modelInputModalities(model: KiroModel): string[] {
+  const input: string[] = [...model.input]
+  if (modelSupportsDocuments(model.id) && !input.includes('pdf')) input.push('pdf')
+  return input
 }
 
 /**

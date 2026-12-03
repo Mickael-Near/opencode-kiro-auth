@@ -34,6 +34,9 @@ npm: install it from source.
   needed; the plugin already sends the full conversation each turn.
 - **Image History Control**: `history_image_turns` decides how many recent user turns
   keep their images in replayed history, cutting input tokens on long visual sessions.
+- **PDF Documents**: Forwards PDF attachments to Kiro's native document input on the
+  Claude, GPT and Auto models, instead of dropping them. `history_document_turns`
+  controls how many recent turns keep their PDFs in replay.
 - **Bounded Concurrency**: Parallel subagents are no longer forced through one global
   queue; `max_concurrent_requests` sets how many Kiro requests may be in flight.
 - **Credit Quota Indicator**: A CLI plugin shows your Kiro credit usage under the
@@ -98,6 +101,12 @@ account sees models a free Builder ID account does not. Anything Kiro adds to yo
 plan shows up after an OpenCode restart, with no plugin update and nothing to
 configure. Display names carry Kiro's own credit multiplier, and context limits and
 input modalities are whatever Kiro declares for the model.
+
+PDF attachments are forwarded to Kiro's native document input on the Claude, GPT and
+Auto models, which are the families that accept them. Text-like files (Markdown, CSV,
+TXT, HTML) already travel as text. Word and Excel files are rejected by OpenCode's
+OpenAI-compatible adapter before the plugin sees them, so convert those to PDF or text
+first.
 
 If the lookup cannot be made or fails — no account yet, offline, expired
 subscription — the plugin falls back to a bundled snapshot of the model list and
@@ -368,6 +377,7 @@ Edit `~/.config/opencode/kiro.json`:
   "auto_effort_mapping": true,
   "enable_log_api_request": false,
   "history_image_turns": 0,
+  "history_document_turns": 0,
   "max_concurrent_requests": 2
 }
 ```
@@ -400,6 +410,10 @@ Edit `~/.config/opencode/kiro.json`:
   history (`0` keeps all, `1` keeps only the current turn, `2` the current and
   previous turn, and so on). Older images become a text note. Keeping fewer images
   lowers input tokens; the default preserves the previous behaviour.
+- `history_document_turns`: Number of recent user turns whose PDFs stay in replayed
+  history (`0` keeps all, `1` keeps only the current turn, and so on). Older PDFs
+  become a text note. PDFs are large, so `1` is the cheapest setting for long
+  document sessions.
 - `max_concurrent_requests`: Maximum Kiro requests in flight at once
   (1-10, default: `2`). Set `1` for strict serialization, or raise it when several
   subagents run in parallel.

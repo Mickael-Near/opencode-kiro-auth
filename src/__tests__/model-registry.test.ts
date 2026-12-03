@@ -128,8 +128,16 @@ describe('model registry', () => {
 
   test('carries limit and capabilities through from the catalog', () => {
     expect(registry.get('claude-opus-5')?.limit).toEqual({ context: 1000000, output: 128000 })
-    expect(registry.get('claude-opus-5')?.capabilities.input).toEqual(['text', 'image'])
+    expect(registry.get('claude-opus-5')?.capabilities.input).toEqual(['text', 'image', 'pdf'])
     expect(registry.get('glm-5')?.capabilities.input).toEqual(['text'])
+  })
+
+  test('advertises PDF only on models that accept Kiro documents', () => {
+    expect(registry.get('claude-sonnet-4-6')?.capabilities.input).toContain('pdf')
+    expect(registry.get('gpt-5-6-luna')?.capabilities.input).toContain('pdf')
+    expect(registry.get('auto')?.capabilities.input).toContain('pdf')
+    expect(registry.get('deepseek-3-2')?.capabilities.input).not.toContain('pdf')
+    expect(registry.get('qwen3-coder-next')?.capabilities.input).not.toContain('pdf')
   })
 
   // A model Kiro adds after this plugin ships has to appear without a code change.

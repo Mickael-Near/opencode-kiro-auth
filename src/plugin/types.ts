@@ -52,12 +52,19 @@ export interface ManagedAccount {
   lastUsed?: number
 }
 
+export interface KiroDocument {
+  name: string
+  format: string
+  source: { bytes: Uint8Array }
+}
+
 export interface CodeWhispererMessage {
   userInputMessage?: {
     content: string
     modelId: string
     origin: string
     images?: Array<{ format: string; source: { bytes: Uint8Array } }>
+    documents?: KiroDocument[]
     userInputMessageContext?: {
       toolResults?: Array<{
         toolUseId: string
