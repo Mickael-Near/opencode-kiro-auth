@@ -9,6 +9,7 @@ export function runMigrations(db: Database): void {
   migrateOidcRegionColumn(db)
   migrateDropLegacyRefreshTokenIndex(db)
   migrateUsageSyncedAtColumn(db)
+  migrateUsageDetailColumns(db)
 }
 
 function migrateRealEmailColumn(db: Database): void {
@@ -101,5 +102,16 @@ function migrateUsageSyncedAtColumn(db: Database): void {
   const names = new Set(columns.map((c) => c.name))
   if (!names.has('usage_synced_at')) {
     db.exec('ALTER TABLE accounts ADD COLUMN usage_synced_at INTEGER DEFAULT 0')
+  }
+}
+
+function migrateUsageDetailColumns(db: Database): void {
+  const columns = db.prepare('PRAGMA table_info(accounts)').all() as any[]
+  const names = new Set(columns.map((c) => c.name))
+  if (!names.has('usage_reset_at')) {
+    db.exec('ALTER TABLE accounts ADD COLUMN usage_reset_at INTEGER DEFAULT 0')
+  }
+  if (!names.has('subscription_title')) {
+    db.exec('ALTER TABLE accounts ADD COLUMN subscription_title TEXT')
   }
 }

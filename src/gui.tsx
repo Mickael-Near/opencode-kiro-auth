@@ -12,7 +12,7 @@ import {
 } from '@opencode/plugin/gui'
 import { Schema } from 'effect'
 import { createSignal, For, onCleanup, Show } from 'solid-js'
-import { formatUsageLabel, isUsageWarning } from './plugin/usage-label.js'
+import { formatUsageDetail, formatUsageLabel, isUsageWarning } from './plugin/usage-label.js'
 import { usageRpc, type UsageSnapshot } from './plugin/usage-rpc.js'
 
 const PLACEMENTS = ['composer', 'titlebar', 'bottom'] as const
@@ -176,6 +176,13 @@ export default Plugin.define({
       },
       render: () => (
         <div style={{ display: 'flex', 'flex-direction': 'column', gap: '12px' }}>
+          <Show when={formatUsageDetail(snapshot())}>
+            {(detail) => (
+              <div style={{ display: 'flex', 'flex-direction': 'column', gap: '2px' }}>
+                <span style={{ 'font-size': '13px', opacity: 0.85 }}>{detail()}</span>
+              </div>
+            )}
+          </Show>
           <For each={PLACEMENTS}>
             {(placement) => (
               <ctx.ui.Switch

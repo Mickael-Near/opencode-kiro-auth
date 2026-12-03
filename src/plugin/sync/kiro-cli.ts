@@ -142,6 +142,8 @@ export async function syncFromKiroCli(): Promise<string[]> {
     let usedCount = 0
     let limitCount = 0
     let usageSyncedAt = 0
+    let usageResetAt: number | undefined
+    let subscriptionTitle: string | undefined
     let email: string | undefined
     try {
       const usage = await fetchUsageLimits({
@@ -157,6 +159,8 @@ export async function syncFromKiroCli(): Promise<string[]> {
       })
       usedCount = usage.usedCount || 0
       limitCount = usage.limitCount || 0
+      usageResetAt = usage.resetAt
+      subscriptionTitle = usage.plan
       usageSyncedAt = Date.now()
       if (typeof usage.email === 'string' && usage.email) email = usage.email
     } catch (e) {
@@ -213,6 +217,8 @@ export async function syncFromKiroCli(): Promise<string[]> {
       failCount: 0,
       usedCount,
       limitCount,
+      usageResetAt,
+      subscriptionTitle,
       usageSyncedAt,
       lastSync: Date.now()
     })

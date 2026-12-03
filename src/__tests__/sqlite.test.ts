@@ -75,4 +75,14 @@ describe('single-account database', () => {
     expect(removed).toBe(3)
     expect(db.getAccount()?.id).toBe('best')
   })
+
+  test('persists the reset date and subscription plan', async () => {
+    const db = makeDb()
+    const usageResetAt = Date.now() + 86_400_000
+
+    await db.upsertAccount(account({ usageResetAt, subscriptionTitle: 'KIRO PRO' }))
+
+    expect(db.getAccount()?.usageResetAt).toBe(usageResetAt)
+    expect(db.getAccount()?.subscriptionTitle).toBe('KIRO PRO')
+  })
 })

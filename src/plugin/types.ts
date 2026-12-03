@@ -48,6 +48,10 @@ export interface ManagedAccount {
   limitCount?: number
   /** When Kiro last reported `usedCount` and `limitCount`; 0 when it never has. */
   usageSyncedAt?: number
+  /** Unix timestamp in milliseconds when the credit allowance resets. */
+  usageResetAt?: number
+  /** Subscription name Kiro reports, e.g. `KIRO PRO`. */
+  subscriptionTitle?: string
   lastSync?: number
   lastUsed?: number
 }

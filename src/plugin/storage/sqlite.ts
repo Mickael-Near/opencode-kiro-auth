@@ -39,7 +39,9 @@ export class KiroDatabase {
         refresh_token TEXT NOT NULL, access_token TEXT NOT NULL, expires_at INTEGER NOT NULL,
         rate_limit_reset INTEGER DEFAULT 0, is_healthy INTEGER DEFAULT 1, unhealthy_reason TEXT,
         recovery_time INTEGER, fail_count INTEGER DEFAULT 0, last_used INTEGER DEFAULT 0,
-        used_count INTEGER DEFAULT 0, limit_count INTEGER DEFAULT 0, last_sync INTEGER DEFAULT 0
+        used_count INTEGER DEFAULT 0, limit_count INTEGER DEFAULT 0,
+        usage_reset_at INTEGER DEFAULT 0, subscription_title TEXT,
+        last_sync INTEGER DEFAULT 0
       )
     `)
     runMigrations(this.db)
@@ -59,8 +61,8 @@ export class KiroDatabase {
         id, email, auth_method, region, oidc_region, client_id, client_secret,
         profile_arn, start_url, refresh_token, access_token, expires_at, rate_limit_reset,
         is_healthy, unhealthy_reason, recovery_time, fail_count, last_used,
-        used_count, limit_count, usage_synced_at, last_sync
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        used_count, limit_count, usage_reset_at, subscription_title, usage_synced_at, last_sync
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         id=excluded.id, email=excluded.email, auth_method=excluded.auth_method,
         region=excluded.region, oidc_region=excluded.oidc_region, client_id=excluded.client_id, client_secret=excluded.client_secret,
@@ -70,6 +72,7 @@ export class KiroDatabase {
         unhealthy_reason=excluded.unhealthy_reason, recovery_time=excluded.recovery_time,
         fail_count=excluded.fail_count, last_used=excluded.last_used,
         used_count=excluded.used_count, limit_count=excluded.limit_count,
+        usage_reset_at=excluded.usage_reset_at, subscription_title=excluded.subscription_title,
         usage_synced_at=excluded.usage_synced_at, last_sync=excluded.last_sync
     `
       )
@@ -94,6 +97,8 @@ export class KiroDatabase {
         acc.lastUsed || 0,
         acc.usedCount || 0,
         acc.limitCount || 0,
+        acc.usageResetAt || 0,
+        acc.subscriptionTitle || null,
         acc.usageSyncedAt || 0,
         acc.lastSync || 0
       )
@@ -185,6 +190,8 @@ export class KiroDatabase {
       lastUsed: row.last_used,
       usedCount: row.used_count,
       limitCount: row.limit_count,
+      usageResetAt: row.usage_reset_at || undefined,
+      subscriptionTitle: row.subscription_title || undefined,
       usageSyncedAt: row.usage_synced_at,
       lastSync: row.last_sync
     }

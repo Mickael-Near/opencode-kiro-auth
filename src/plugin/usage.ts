@@ -76,7 +76,17 @@ export async function fetchUsageLimits(auth: KiroAuthDetails): Promise<any> {
           limitCount += s.usageLimitWithPrecision ?? s.usageLimit ?? 0
         }
       }
-      return { usedCount, limitCount, email: data.userInfo?.email }
+      // `nextDateReset` is Unix seconds; the snapshot carries milliseconds.
+      const resetAt =
+        typeof data.nextDateReset === 'number' && data.nextDateReset > 0
+          ? data.nextDateReset * 1000
+          : undefined
+      const plan =
+        typeof data.subscriptionInfo?.subscriptionTitle === 'string'
+          ? data.subscriptionInfo.subscriptionTitle
+          : undefined
+
+      return { usedCount, limitCount, email: data.userInfo?.email, resetAt, plan }
     } catch (e) {
       // Network errors bubble up — don't try the next param combo.
       throw e instanceof Error ? e : new Error(String(e))
@@ -101,12 +111,19 @@ export function summarizeUsage(
 /** Quota figures for the one account, or an empty unconnected snapshot. */
 export function usageSnapshot(account: ManagedAccount | null): UsageSnapshot {
   if (!account) return { used: 0, limit: 0, pct: 0, connected: false }
-  return { ...summarizeUsage(account.usedCount ?? 0, account.limitCount ?? 0), connected: true }
+  return {
+    ...summarizeUsage(account.usedCount ?? 0, account.limitCount ?? 0),
+    connected: true,
+    ...(account.usageResetAt ? { resetAt: account.usageResetAt } : {}),
+    ...(account.subscriptionTitle ? { plan: account.subscriptionTitle } : {})
+  }
 }
 
 export function updateAccountQuota(account: ManagedAccount, usage: any): void {
   account.usedCount = usage.usedCount || 0
   account.limitCount = usage.limitCount || 0
   account.usageSyncedAt = Date.now()
+  if (usage.resetAt) account.usageResetAt = usage.resetAt
+  if (usage.plan) account.subscriptionTitle = usage.plan
   if (usage.email) account.email = usage.email
 }

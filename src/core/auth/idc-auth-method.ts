@@ -187,6 +187,8 @@ export class IdcAuthMethod {
             failCount: 0,
             usedCount: usage.usedCount,
             limitCount: usage.limitCount,
+            usageResetAt: usage.resetAt,
+            subscriptionTitle: usage.plan,
             usageSyncedAt
           }
 

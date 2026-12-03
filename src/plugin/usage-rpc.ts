@@ -16,6 +16,10 @@ export const UsageSnapshot = z.object({
   limit: z.number(),
   /** `used` over `limit` as a whole percentage, 0 when the allowance is unknown. */
   pct: z.number(),
+  /** Unix timestamp in milliseconds when the allowance resets, when Kiro reports it. */
+  resetAt: z.number().optional(),
+  /** Subscription name Kiro reports, e.g. `KIRO PRO`. */
+  plan: z.string().optional(),
   /** Whether the plugin has an authenticated Kiro account. */
   connected: z.boolean()
 })

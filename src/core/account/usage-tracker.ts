@@ -49,7 +49,9 @@ export class UsageTracker {
     await this.accountManager.updateUsage({
       usedCount: account.usedCount ?? 0,
       limitCount: account.limitCount ?? 0,
-      email: account.email
+      email: account.email,
+      resetAt: account.usageResetAt,
+      plan: account.subscriptionTitle
     })
     this.lastSync = { accountId: account.id, at: Date.now() }
     for (const listener of this.listeners) {

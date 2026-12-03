@@ -102,12 +102,16 @@ export class AccountManager {
     usedCount: number
     limitCount: number
     email?: string
+    resetAt?: number
+    plan?: string
   }): Promise<void> {
     if (!this.account) return
     this.account.usedCount = meta.usedCount
     this.account.limitCount = meta.limitCount
     this.account.usageSyncedAt = Date.now()
     if (meta.email) this.account.email = meta.email
+    if (meta.resetAt) this.account.usageResetAt = meta.resetAt
+    if (meta.plan) this.account.subscriptionTitle = meta.plan
     if (!isPermanentError(this.account.unhealthyReason)) {
       this.account.failCount = 0
       this.account.isHealthy = true
@@ -146,6 +150,8 @@ export class AccountManager {
 
     this.account.usedCount = row.usedCount
     this.account.limitCount = row.limitCount
+    this.account.usageResetAt = row.usageResetAt
+    this.account.subscriptionTitle = row.subscriptionTitle
     this.account.usageSyncedAt = row.usageSyncedAt
     return true
   }

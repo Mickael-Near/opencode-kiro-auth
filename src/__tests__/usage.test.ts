@@ -61,6 +61,20 @@ describe('updateAccountQuota', () => {
     expect(acc.usedCount).toBe(0)
     expect(acc.limitCount).toBe(0)
   })
+
+  test('stores the reset date and subscription plan', () => {
+    const acc = makeAccount()
+    updateAccountQuota(acc, { usedCount: 5, limitCount: 100, resetAt: 1234, plan: 'KIRO PRO' })
+    expect(acc.usageResetAt).toBe(1234)
+    expect(acc.subscriptionTitle).toBe('KIRO PRO')
+  })
+
+  test('keeps known details when a report omits them', () => {
+    const acc = makeAccount({ usageResetAt: 1234, subscriptionTitle: 'KIRO PRO' })
+    updateAccountQuota(acc, { usedCount: 5, limitCount: 100 })
+    expect(acc.usageResetAt).toBe(1234)
+    expect(acc.subscriptionTitle).toBe('KIRO PRO')
+  })
 })
 
 // ── fetchUsageLimits ──────────────────────────────────────────────────────────
@@ -146,6 +160,30 @@ describe('fetchUsageLimits', () => {
       const result = await fetchUsageLimits(makeAuth())
       expect(result.usedCount).toBe(50)
       expect(result.limitCount).toBe(500)
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  test('reads the reset date and subscription plan', async () => {
+    const mockFetch = mock(
+      async () =>
+        new Response(
+          JSON.stringify({
+            nextDateReset: 1798761600,
+            subscriptionInfo: { subscriptionTitle: 'KIRO PRO' },
+            usageBreakdownList: [{ currentUsage: 629.69, usageLimit: 1000 }],
+            userInfo: { email: 'test@example.com' }
+          }),
+          { status: 200 }
+        )
+    )
+    const original = globalThis.fetch
+    globalThis.fetch = mockFetch as any
+    try {
+      const result = await fetchUsageLimits(makeAuth())
+      expect(result.resetAt).toBe(1798761600000)
+      expect(result.plan).toBe('KIRO PRO')
     } finally {
       globalThis.fetch = original
     }

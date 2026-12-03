@@ -58,6 +58,8 @@ export function mergeAccount(existing: ManagedAccount, incoming: ManagedAccount)
     lastUsed: Math.max(existing.lastUsed || 0, incoming.lastUsed || 0),
     usedCount: usageSource.usedCount,
     limitCount: usageSource.limitCount,
+    usageResetAt: usageSource.usageResetAt,
+    subscriptionTitle: usageSource.subscriptionTitle,
     usageSyncedAt: usageSource.usageSyncedAt,
     rateLimitResetTime: Math.max(
       existing.rateLimitResetTime || 0,

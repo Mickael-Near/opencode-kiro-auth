@@ -42,9 +42,9 @@ npm: install it from source.
 - **Stream Watchdog**: Aborts a Kiro stream that goes silent and reports a clear
   error instead of leaving OpenCode waiting, and detects empty responses and
   truncated tool calls.
-- **Credit Quota Indicator**: A CLI plugin shows your Kiro credit usage under the
-  prompt and on the home screen; a GUI plugin shows it in OpenCode Desktop.
-  Both refresh as requests land.
+- **Credit Quota Indicator**: A CLI plugin shows your Kiro credit usage and reset
+  date under the prompt and on the home screen; a GUI plugin shows the plan, credits
+  and reset date in OpenCode Desktop. Both refresh as requests land.
 - **Automated Recovery**: Exponential backoff for rate limits and automated token
   refresh.
 
