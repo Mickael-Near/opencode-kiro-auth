@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mergeAccount } from '../plugin/storage/locked-operations.js'
 import { KiroDatabase } from '../plugin/storage/sqlite.js'
 import type { ManagedAccount } from '../plugin/types.js'
 
@@ -84,5 +85,19 @@ describe('single-account database', () => {
 
     expect(db.getAccount()?.usageResetAt).toBe(usageResetAt)
     expect(db.getAccount()?.subscriptionTitle).toBe('KIRO PRO')
+  })
+
+  test('keeps known quota details when a partial report omits them', () => {
+    const existing = account({
+      usageResetAt: 1234,
+      subscriptionTitle: 'KIRO PRO',
+      usageSyncedAt: 10
+    })
+    const incoming = account({ usageSyncedAt: 20 })
+
+    const merged = mergeAccount(existing, incoming)
+
+    expect(merged.usageResetAt).toBe(1234)
+    expect(merged.subscriptionTitle).toBe('KIRO PRO')
   })
 })
