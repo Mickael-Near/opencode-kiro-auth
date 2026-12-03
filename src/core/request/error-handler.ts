@@ -1,5 +1,4 @@
-import type { AccountRepository } from '../../infrastructure/database/account-repository'
-import type { AccountManager } from '../../plugin/accounts'
+import type { AccountManager } from '../../plugin/account'
 import type { ManagedAccount } from '../../plugin/types'
 
 type ToastFunction = (message: string, variant: 'info' | 'warning' | 'success' | 'error') => void
@@ -17,8 +16,7 @@ interface ErrorHandlerConfig {
 export class ErrorHandler {
   constructor(
     private config: ErrorHandlerConfig,
-    private accountManager: AccountManager,
-    private repository: AccountRepository
+    private accountManager: AccountManager
   ) {}
 
   async handle(
@@ -30,7 +28,6 @@ export class ErrorHandler {
   ): Promise<{
     shouldRetry: boolean
     newContext?: RequestContext
-    switchAccount?: boolean
     forceRefresh?: boolean
   }> {
     const readBody = async (): Promise<string> => {
@@ -76,24 +73,15 @@ export class ErrorHandler {
         await this.sleep(delay)
         return { shouldRetry: true }
       } else {
-        this.accountManager.markUnhealthy(
-          account,
-          `Server Error (500) after 5 attempts: ${errorMessage}`
-        )
-        await this.repository.batchSave(this.accountManager.getAccounts())
-        showToast(`500: ${errorMessage}. Marking account as unhealthy and switching...`, 'warning')
-        return { shouldRetry: true, switchAccount: true }
+        this.accountManager.markUnhealthy(`Server Error (500) after 5 attempts: ${errorMessage}`)
+        showToast(`500: ${errorMessage}. Kiro account marked unhealthy.`, 'error')
+        return { shouldRetry: false }
       }
     }
 
     if (response.status === 429) {
       const w = parseInt(response.headers.get('retry-after') || '60') * 1000
-      this.accountManager.markRateLimited(account, w)
-      await this.repository.batchSave(this.accountManager.getAccounts())
-      const count = this.accountManager.getAccountCount()
-      if (count > 1) {
-        return { shouldRetry: true, switchAccount: true }
-      }
+      this.accountManager.markRateLimited(w)
       showToast(`429: Rate limited. Waiting ${Math.ceil(w / 1000)}s...`, 'warning')
       await this.sleep(w)
       return { shouldRetry: true }
@@ -137,21 +125,12 @@ export class ErrorHandler {
         isPermanent = true
       }
       if (isPermanent) {
-        account.failCount = 10
+        this.accountManager.markUnhealthy(errorReason)
+        showToast(`${response.status}: ${errorReason}. Kiro account marked unhealthy.`, 'error')
+        return { shouldRetry: false }
       }
 
-      if (this.accountManager.getAccountCount() > 1) {
-        showToast(`${response.status}: ${errorReason}. Switching account...`, 'warning')
-        this.accountManager.markUnhealthy(account, errorReason)
-        await this.repository.batchSave(this.accountManager.getAccounts())
-        return { shouldRetry: true, switchAccount: true }
-      }
-
-      if (
-        response.status === 403 &&
-        !isPermanent &&
-        context.retry < this.config.rate_limit_max_retries
-      ) {
+      if (response.status === 403 && context.retry < this.config.rate_limit_max_retries) {
         const delay = this.config.rate_limit_retry_delay_ms * Math.pow(2, context.retry)
         showToast(`403: ${errorReason}. Retrying in ${Math.ceil(delay / 1000)}s...`, 'warning')
         await this.sleep(delay)

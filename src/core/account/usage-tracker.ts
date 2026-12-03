@@ -1,5 +1,4 @@
-import type { AccountRepository } from '../../infrastructure/database/account-repository'
-import type { AccountManager } from '../../plugin/accounts'
+import type { AccountManager } from '../../plugin/account'
 import * as logger from '../../plugin/logger'
 import type { KiroAuthDetails, ManagedAccount } from '../../plugin/types'
 import { fetchUsageLimits, updateAccountQuota } from '../../plugin/usage'
@@ -11,14 +10,13 @@ interface UsageTrackerConfig {
 }
 
 export class UsageTracker {
-  private lastSyncTime = new Map<string, number>()
+  private lastSync = { accountId: '', at: 0 }
   private readonly cooldownMs: number
   private readonly listeners: Array<() => void> = []
 
   constructor(
     private config: UsageTrackerConfig,
-    private accountManager: AccountManager,
-    private repository: AccountRepository
+    private accountManager: AccountManager
   ) {
     this.cooldownMs = config.usage_sync_cooldown_ms ?? 60000
   }
@@ -31,10 +29,10 @@ export class UsageTracker {
   async syncUsage(account: ManagedAccount, auth: KiroAuthDetails): Promise<void> {
     if (!this.config.usage_tracking_enabled) return
 
-    const last = this.lastSyncTime.get(account.id) ?? 0
-    if (Date.now() - last < this.cooldownMs) return
+    const last = this.lastSync
+    if (last.accountId === account.id && Date.now() - last.at < this.cooldownMs) return
 
-    this.lastSyncTime.set(account.id, Date.now())
+    this.lastSync = { accountId: account.id, at: Date.now() }
     this.syncWithRetry(account, auth, 0).catch((e) => {
       logger.warn('Usage sync failed after all retries', {
         accountId: account.id,
@@ -47,8 +45,13 @@ export class UsageTracker {
   // the startup refresh, where the caller handles token refresh and fallback.
   async syncNow(account: ManagedAccount, auth: KiroAuthDetails): Promise<void> {
     const u = await fetchUsageLimits(auth)
-    updateAccountQuota(account, u, this.accountManager)
-    await this.repository.batchSave(this.accountManager.getAccounts())
+    updateAccountQuota(account, u)
+    await this.accountManager.updateUsage({
+      usedCount: account.usedCount ?? 0,
+      limitCount: account.limitCount ?? 0,
+      email: account.email
+    })
+    this.lastSync = { accountId: account.id, at: Date.now() }
     for (const listener of this.listeners) {
       try {
         listener()
@@ -95,8 +98,7 @@ export class UsageTracker {
       }
 
       if (msg.includes('403') || msg.includes('invalid') || msg.includes('bearer token')) {
-        this.accountManager.markUnhealthy(account, msg)
-        this.repository.save(account).catch(() => {})
+        this.accountManager.markUnhealthy(msg)
       }
 
       throw e

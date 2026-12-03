@@ -62,8 +62,12 @@ function createHarness() {
   }
 
   const accountManager: any = {
-    getAccounts: () => [account],
-    getAccountCount: () => 1,
+    getAccount: () => account,
+    recoverIfPossible: () => account,
+    isPermanentlyUnhealthy: () => false,
+    getRateLimitWait: () => 0,
+    markUnhealthy: () => {},
+    markRateLimited: () => {},
     toAuthDetails: (selected: any) => ({
       access: selected.accessToken,
       refresh: selected.refreshToken,
@@ -75,10 +79,9 @@ function createHarness() {
   }
 
   const repository: any = {
-    batchSave: async () => {},
     save: async () => {},
     invalidateCache: () => {},
-    findAll: async () => [account]
+    load: async () => account
   }
 
   const config: any = {
@@ -88,16 +91,12 @@ function createHarness() {
     rate_limit_retry_delay_ms: 1,
     token_expiry_buffer_ms: 0,
     auto_sync_kiro_cli: false,
-    account_selection_strategy: 'sticky',
     enable_log_api_request: true
   }
 
   const handler: any = new RequestHandler(accountManager, config, repository)
   let forceRefreshCalls = 0
 
-  handler.accountSelector = {
-    selectHealthyAccount: async () => account
-  }
   handler.tokenRefresher = {
     refreshIfNeeded: async (selected: any) => ({ account: selected, shouldContinue: false }),
     forceRefresh: async () => {

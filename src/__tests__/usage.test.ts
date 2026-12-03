@@ -55,17 +55,6 @@ describe('updateAccountQuota', () => {
     expect(acc.email).toBe('keep@example.com')
   })
 
-  test('calls accountManager.updateUsage when provided', () => {
-    const acc = makeAccount()
-    const calls: any[] = []
-    const mgr = { updateUsage: (id: string, meta: any) => calls.push({ id, meta }) }
-    updateAccountQuota(acc, { usedCount: 10, limitCount: 50 }, mgr)
-    expect(calls).toHaveLength(1)
-    expect(calls[0].id).toBe('acc-1')
-    expect(calls[0].meta.usedCount).toBe(10)
-    expect(calls[0].meta.limitCount).toBe(50)
-  })
-
   test('handles missing usedCount/limitCount gracefully', () => {
     const acc = makeAccount()
     updateAccountQuota(acc, {})

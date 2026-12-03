@@ -1,8 +1,5 @@
 import { z } from 'zod'
 
-export const AccountSelectionStrategySchema = z.enum(['sticky', 'round-robin', 'lowest-usage'])
-export type AccountSelectionStrategy = z.infer<typeof AccountSelectionStrategySchema>
-
 /**
  * Kiro effort levels control thinking/reasoning depth.
  * - low: minimal reasoning
@@ -63,8 +60,6 @@ export const KiroConfigSchema = z.object({
   idc_start_url: z.string().url().optional(),
   idc_region: RegionSchema.optional(),
   idc_profile_arn: z.string().optional(),
-
-  account_selection_strategy: AccountSelectionStrategySchema.default('lowest-usage'),
 
   default_region: RegionSchema.default('us-east-1'),
 
@@ -128,7 +123,6 @@ export const KiroConfigSchema = z.object({
 export type KiroConfig = z.infer<typeof KiroConfigSchema>
 
 export const DEFAULT_CONFIG: KiroConfig = {
-  account_selection_strategy: 'lowest-usage',
   default_region: 'us-east-1',
   rate_limit_retry_delay_ms: 5000,
   rate_limit_max_retries: 3,

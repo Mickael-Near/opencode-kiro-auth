@@ -8,8 +8,8 @@ mock.module('solid-js/jsx-dev-runtime', () => ({ jsxDEV: () => null, Fragment: n
 const { default: guiPlugin } = await import('../gui.js')
 const { createRoot } = await import('solid-js')
 
-const SNAPSHOT: UsageSnapshot = { used: 1691.37, limit: 2000, pct: 85, accounts: 1 }
-const WARNING_SNAPSHOT: UsageSnapshot = { used: 1900, limit: 2000, pct: 95, accounts: 1 }
+const SNAPSHOT: UsageSnapshot = { used: 1691.37, limit: 2000, pct: 85, connected: true }
+const WARNING_SNAPSHOT: UsageSnapshot = { used: 1900, limit: 2000, pct: 95, connected: true }
 
 const SESSION_LOCATION = { directory: '/workspace' }
 

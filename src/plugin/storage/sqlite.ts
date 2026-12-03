@@ -3,8 +3,9 @@ import Database from 'libsql'
 import { existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { isPermanentError } from '../health'
 import type { ManagedAccount } from '../types'
-import { deduplicateAccounts, mergeAccounts, withDatabaseLock } from './locked-operations'
+import { mergeAccount, withDatabaseLock } from './locked-operations'
 import { runMigrations } from './migrations'
 
 function getBaseDir(): string {
@@ -44,8 +45,10 @@ export class KiroDatabase {
     runMigrations(this.db)
   }
 
-  getAccounts(): any[] {
-    return this.db.prepare('SELECT * FROM accounts').all()
+  /** The single account the plugin manages, if one has been authenticated. */
+  getAccount(): ManagedAccount | null {
+    const row = this.db.prepare('SELECT * FROM accounts LIMIT 1').get()
+    return row ? this.rowToAccount(row) : null
   }
 
   private upsertAccountInternal(acc: any) {
@@ -96,17 +99,19 @@ export class KiroDatabase {
       )
   }
 
+  /**
+   * Persist the one account the plugin manages. A write always leaves exactly
+   * one row: a new identity replaces the old one instead of joining it.
+   */
   async upsertAccount(acc: ManagedAccount): Promise<void> {
     await withDatabaseLock(this.path, async () => {
-      const existing = this.getAccounts().map(this.rowToAccount)
-      const merged = mergeAccounts(existing, [acc])
-      const deduplicated = deduplicateAccounts(merged)
+      const existing = this.getAccount()
+      const account = existing ? mergeAccount(existing, acc) : acc
 
       this.db.exec('BEGIN TRANSACTION')
       try {
-        for (const account of deduplicated) {
-          this.upsertAccountInternal(account)
-        }
+        this.upsertAccountInternal(account)
+        this.db.prepare('DELETE FROM accounts WHERE id != ?').run(account.id)
         this.db.exec('COMMIT')
       } catch (e) {
         this.db.exec('ROLLBACK')
@@ -115,109 +120,40 @@ export class KiroDatabase {
     })
   }
 
-  async batchUpsertAccounts(accounts: ManagedAccount[]): Promise<void> {
-    await withDatabaseLock(this.path, async () => {
-      const existing = this.getAccounts().map(this.rowToAccount)
-      const merged = mergeAccounts(existing, accounts)
-      const deduplicated = deduplicateAccounts(merged)
-
-      this.db.exec('BEGIN TRANSACTION')
-      try {
-        for (const account of deduplicated) {
-          this.upsertAccountInternal(account)
-        }
-        this.db.exec('COMMIT')
-      } catch (e) {
-        this.db.exec('ROLLBACK')
-        throw e
-      }
-    })
-  }
-
-  async deleteAccount(id: string): Promise<void> {
-    await withDatabaseLock(this.path, async () => {
-      this.db.prepare('DELETE FROM accounts WHERE id = ?').run(id)
-    })
-  }
-
-  async markAccountsUnhealthy(ids: string[], reason: string): Promise<void> {
-    if (ids.length === 0) return
-
-    await withDatabaseLock(this.path, async () => {
-      const now = Date.now()
-
-      this.db.exec('BEGIN TRANSACTION')
-      try {
-        const stmt = this.db.prepare(
-          `
-            UPDATE accounts
-            SET is_healthy = 0,
-                unhealthy_reason = ?,
-                recovery_time = NULL,
-                fail_count = 10,
-                rate_limit_reset = 0,
-                last_sync = ?
-            WHERE id = ?
-          `
-        )
-
-        for (const id of ids) {
-          stmt.run(reason, now, id)
-        }
-
-        this.db.exec('COMMIT')
-      } catch (e) {
-        this.db.exec('ROLLBACK')
-        throw e
-      }
-    })
-  }
-
-  async cleanupTestAndStaleAccounts(staleDays = 30): Promise<number> {
-    const cutoffMs = Date.now() - staleDays * 24 * 60 * 60 * 1000
+  /**
+   * Keep one row when the database was written by an older multi-account build.
+   * Healthy, recently used rows win; test rows are discarded.
+   */
+  async cleanupToSingleAccount(): Promise<number> {
     return withDatabaseLock(this.path, async () => {
-      const before = (this.db.prepare('SELECT COUNT(*) AS n FROM accounts').get() as { n: number })
-        .n
-      this.db
-        .prepare(
-          `DELETE FROM accounts
-           WHERE email = 'test@example.com'
-              OR email LIKE 'placeholder-%@awsapps.local'
-              OR (is_healthy = 0
-                  AND unhealthy_reason IN ('Account Suspended', 'ExpiredTokenException')
-                  AND (recovery_time IS NULL OR recovery_time < ?))`
-        )
-        .run(cutoffMs)
-      const after = (this.db.prepare('SELECT COUNT(*) AS n FROM accounts').get() as { n: number }).n
-      return before - after
-    })
-  }
+      const rows = this.db.prepare('SELECT * FROM accounts').all() as any[]
+      const before = rows.length
+      if (before === 0) return 0
 
-  async deleteStaleIdcDuplicates(
-    canonicalId: string,
-    email: string,
-    profileArn: string
-  ): Promise<void> {
-    await withDatabaseLock(this.path, async () => {
-      this.db
-        .prepare(
-          `DELETE FROM accounts
-           WHERE auth_method = 'idc'
-             AND email = ?
-             AND profile_arn = ?
-             AND id != ?`
-        )
-        .run(email, profileArn, canonicalId)
-      // Also clean up placeholder rows for the same profileArn.
-      this.db
-        .prepare(
-          `DELETE FROM accounts
-           WHERE auth_method = 'idc'
-             AND profile_arn = ?
-             AND email LIKE 'placeholder-%'
-             AND id != ?`
-        )
-        .run(profileArn, canonicalId)
+      const usable = rows.filter((row) => row.email !== 'test@example.com')
+      if (usable.length === 0) {
+        this.db.prepare('DELETE FROM accounts').run()
+        return before
+      }
+
+      const score = (row: any): number[] => [
+        row.is_healthy === 1 ? 1 : 0,
+        isPermanentError(row.unhealthy_reason) ? 0 : 1,
+        row.last_used || 0,
+        row.usage_synced_at || 0,
+        row.last_sync || 0,
+        row.expires_at || 0
+      ]
+      const compare = (a: number[], b: number[]) => {
+        for (let i = 0; i < a.length; i++) {
+          if (a[i]! !== b[i]!) return a[i]! - b[i]!
+        }
+        return 0
+      }
+      const keep = usable.toSorted((a, b) => compare(score(b), score(a)))[0]!
+
+      this.db.prepare('DELETE FROM accounts WHERE id != ?').run(keep.id)
+      return before - 1
     })
   }
 

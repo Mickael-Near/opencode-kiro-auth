@@ -3,16 +3,15 @@ import { Plugin, Provider } from '@opencode/plugin'
 import { KIRO_CONSTANTS } from './constants.js'
 import { AuthHandler } from './core/auth/auth-handler.js'
 import { RequestHandler } from './core/request/request-handler.js'
-import { AccountCache } from './infrastructure/database/account-cache.js'
 import { AccountRepository } from './infrastructure/database/account-repository.js'
-import { AccountManager } from './plugin/accounts.js'
+import { AccountManager } from './plugin/account.js'
 import { loadConfig } from './plugin/config/index.js'
 import * as logger from './plugin/logger.js'
 import { loadCatalog } from './plugin/model-catalog.js'
 import { buildModelRegistry } from './plugin/model-registry.js'
 import { peekActiveAuth } from './plugin/token.js'
 import { usageRpc } from './plugin/usage-rpc.js'
-import { aggregateUsage } from './plugin/usage.js'
+import { usageSnapshot } from './plugin/usage.js'
 import { formatWebSearchResults, kiroWebSearch } from './plugin/web-search.js'
 
 type ToastFunction = (message: string, variant: string) => void
@@ -84,11 +83,10 @@ export const createKiroPlugin = (id: string): Plugin.Plugin => ({
       logger.log(`[${variant}] ${message}`)
     }
 
-    const cache = new AccountCache(60000)
-    const repository = new AccountRepository(cache)
+    const repository = new AccountRepository()
 
     const authHandler = new AuthHandler(config, repository)
-    const accountManager = await AccountManager.loadFromDisk(config.account_selection_strategy)
+    const accountManager = await AccountManager.loadFromDisk()
     authHandler.setAccountManager(accountManager)
 
     const baseURL = KIRO_CONSTANTS.BASE_URL.replace('/generateAssistantResponse', '').replace(
@@ -177,13 +175,13 @@ export const createKiroPlugin = (id: string): Plugin.Plugin => ({
     const usage = await ctx.rpc.register(usageRpc, {
       get: async () => {
         accountManager.reloadUsage()
-        return aggregateUsage(accountManager.getAccounts())
+        return usageSnapshot(accountManager.getAccount())
       }
     })
 
     const publishUsage = (): void => {
       void usage.events
-        .emit('updated', aggregateUsage(accountManager.getAccounts()))
+        .emit('updated', usageSnapshot(accountManager.getAccount()))
         .catch((e) =>
           logger.debug(`Usage event emit failed: ${e instanceof Error ? e.message : String(e)}`)
         )
@@ -198,7 +196,7 @@ export const createKiroPlugin = (id: string): Plugin.Plugin => ({
     }, USAGE_RELOAD_INTERVAL_MS)
     usageReload.unref?.()
 
-    const account = accountManager.peekCurrentOrNext()
+    const account = accountManager.getAccount()
     if (config.web_search_enabled && account?.profileArn) {
       await ctx.tool.transform((editor) => {
         editor.add({

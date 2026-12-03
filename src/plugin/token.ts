@@ -1,21 +1,20 @@
 import { KIRO_CONSTANTS } from '../constants.js'
 import { accessTokenExpired, decodeRefreshToken, encodeRefreshToken } from '../kiro/auth'
-import type { AccountManager } from './accounts'
+import type { AccountManager } from './account'
 import { KiroTokenRefreshError } from './errors'
 import type { KiroAuthDetails, ManagedAccount, RefreshParts } from './types'
 
 /**
- * Credentials for a billable call on the account the next request would use,
- * refreshed if the access token is spent. Counts a use against the account, so
- * account rotation and the quota indicator see it.
+ * Credentials for a billable call on the current account, refreshed if the
+ * access token is spent. Marks the account as used so the quota display sees it.
  */
 export function resolveActiveAuth(accountManager: AccountManager): Promise<KiroAuthDetails> {
-  return resolveAuth(accountManager, accountManager.getCurrentOrNext())
+  return resolveAuth(accountManager, accountManager.useAccount())
 }
 
 /** As resolveActiveAuth, for calls that spend no Kiro credits. */
 export function peekActiveAuth(accountManager: AccountManager): Promise<KiroAuthDetails> {
-  return resolveAuth(accountManager, accountManager.peekCurrentOrNext())
+  return resolveAuth(accountManager, accountManager.getAccount())
 }
 
 async function resolveAuth(
@@ -28,7 +27,7 @@ async function resolveAuth(
   if (!accessTokenExpired(auth)) return auth
 
   const refreshed = await refreshAccessToken(auth)
-  accountManager.updateFromAuth(account, refreshed)
+  accountManager.updateFromAuth(refreshed)
   return refreshed
 }
 

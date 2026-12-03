@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process'
 import { extractRegionFromArn, normalizeRegion } from '../../constants.js'
 import type { AccountRepository } from '../../infrastructure/database/account-repository.js'
 import { authorizeKiroIDC, pollKiroIDCToken } from '../../kiro/oauth-idc.js'
-import { createDeterministicAccountId } from '../../plugin/accounts.js'
+import type { AccountManager } from '../../plugin/account.js'
+import { createDeterministicAccountId } from '../../plugin/account.js'
 import * as logger from '../../plugin/logger.js'
 import { makePlaceholderEmail } from '../../plugin/sync/kiro-cli-parser.js'
 import { readActiveProfileArnFromKiroCli } from '../../plugin/sync/kiro-cli-profile.js'
@@ -59,7 +60,7 @@ export class IdcAuthMethod {
   constructor(
     private config: any,
     private repository: AccountRepository,
-    private accountManager: any
+    private accountManager: AccountManager
   ) {}
 
   async authorize(inputs?: Record<string, string>): Promise<IdcAuthorization> {
@@ -190,7 +191,7 @@ export class IdcAuthMethod {
           }
 
           await this.repository.save(acc)
-          this.accountManager?.addAccount?.(acc)
+          this.accountManager.setAccount(acc)
 
           return acc
         } catch (e: any) {

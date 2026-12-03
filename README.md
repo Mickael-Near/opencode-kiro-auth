@@ -20,6 +20,8 @@ npm: install it from source.
   a model Kiro ships appears after a restart without a plugin update.
 - **Gradual Context Truncation**: Intelligently prevents error 400 by reducing context
   size dynamically during retries.
+- **Single Kiro Account**: The plugin manages one account at a time; signing in again
+  replaces it. There is no pool, rotation, or selection strategy.
 - **Local Storage**: Keeps the account, its tokens and its credit usage in a local
   SQLite database.
 - **Native Thinking Mode**: Streams Kiro's native reasoning to OpenCode's thinking
@@ -186,7 +188,7 @@ reasoning through `reasoning.effort` / `reasoning.mode` instead of
 `output_config.effort`, so they get no thinking variants.
 
 Use `~/.config/opencode/kiro.json` for plugin-wide behavior such as auth sync,
-account selection, retry limits, and `auto_effort_mapping`. A top-level `effort`
+retry limits, and `auto_effort_mapping`. A top-level `effort`
 setting is a global override for all supported models, not a per-model setting.
 
 ## Prompt caching
@@ -324,14 +326,14 @@ Fix:
 1. Run `kiro-cli profile` and select a profile (e.g. `QDevProfile-us-east-1`).
 2. Retry the request (or restart OpenCode so it re-syncs).
 
-### Error: No accounts
+### Error: No account
 
-This happens when the plugin has no records in `~/.config/opencode/kiro.db`.
+This happens when the plugin has no record in `~/.config/opencode/kiro.db`.
 
 1. Ensure `kiro-cli login` succeeds.
 2. Ensure `auto_sync_kiro_cli` is `true` in `~/.config/opencode/kiro.json`.
-3. Retry the request; the plugin will attempt a Kiro CLI sync when it detects zero
-   accounts.
+3. Retry the request; the plugin will attempt a Kiro CLI sync when the database is
+   empty.
 
 Note for IDC/SSO (OIDC): the plugin may temporarily create an account with a placeholder
 email if it cannot fetch the real email during sync (e.g. offline).
@@ -372,10 +374,8 @@ Edit `~/.config/opencode/kiro.json`:
 
 ### Configuration Options
 
-- `auto_sync_kiro_cli`: Automatically sync sessions from Kiro CLI (default: `true`).
-- `account_selection_strategy`: Which account serves a request when more than one is
-  stored (`sticky`, `round-robin`, `lowest-usage`; default `lowest-usage`). Left over
-  from the multi-account origins of the plugin; with a single account it has no effect.
+- `auto_sync_kiro_cli`: Automatically sync the active session from Kiro CLI
+  (default: `true`). A new login replaces the stored account.
 - `default_region`: AWS region (`us-east-1`, `us-west-2`).
 - `idc_start_url`: Default IAM Identity Center Start URL (e.g.
   `https://your-company.awsapps.com/start`). Leave unset/blank to default to AWS Builder

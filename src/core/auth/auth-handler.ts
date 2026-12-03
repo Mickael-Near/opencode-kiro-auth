@@ -5,6 +5,7 @@ import type {
   IntegrationOAuthMethodRegistration
 } from '@opencode/plugin/promise/integration'
 import type { AccountRepository } from '../../infrastructure/database/account-repository.js'
+import type { AccountManager } from '../../plugin/account.js'
 import { RegionSchema } from '../../plugin/config/schema.js'
 import * as logger from '../../plugin/logger.js'
 import type { ManagedAccount } from '../../plugin/types.js'
@@ -57,7 +58,7 @@ function toCredential(methodID: string, account: ManagedAccount): Credential.OAu
 }
 
 export class AuthHandler {
-  private accountManager?: any
+  private accountManager?: AccountManager
   private startupUsageFetched = false
 
   constructor(
@@ -71,14 +72,12 @@ export class AuthHandler {
     logger.log('Auth init', { autoSyncKiroCli: !!this.config.auto_sync_kiro_cli })
     if (this.config.auto_sync_kiro_cli) {
       logger.log('Kiro CLI sync: start')
-      const removedIds = await syncFromKiroCli()
+      await syncFromKiroCli()
       this.repository.invalidateCache()
-      const accounts = await this.repository.findAll()
-      if (this.accountManager) {
-        this.accountManager.forgetAccounts(removedIds)
-        for (const a of accounts) this.accountManager.addAccount(a)
-      }
-      logger.log('Kiro CLI sync: done', { importedAccounts: accounts.length })
+      const account = await this.repository.load()
+      if (account) this.accountManager?.setAccount(account)
+      else this.accountManager?.clearAccount()
+      logger.log('Kiro CLI sync: done', { importedAccount: account ? 1 : 0 })
     }
 
     // Refresh usage before the summary toast: the persisted value is stale after
@@ -101,6 +100,9 @@ export class AuthHandler {
     if (this.startupUsageFetched) return
     this.startupUsageFetched = true
 
+    const acc = this.accountManager.getAccount()
+    if (!acc || !acc.isHealthy) return
+
     const { syncFromKiroCli } = await import('../../plugin/sync/kiro-cli.js')
     const tokenRefresher = new TokenRefresher(
       this.config,
@@ -108,51 +110,46 @@ export class AuthHandler {
       syncFromKiroCli,
       this.repository
     )
-    const usageTracker = new UsageTracker(this.config, this.accountManager, this.repository)
+    const usageTracker = new UsageTracker(this.config, this.accountManager)
     const toast: ToastFunction = showToast ?? (() => {})
 
-    for (const acc of this.accountManager.getAccounts()) {
-      if (!acc.isHealthy) continue
-      try {
-        const { account: usable } = await tokenRefresher.refreshIfNeeded(
-          acc,
-          this.accountManager.toAuthDetails(acc),
-          toast
-        )
-        if (!usable.isHealthy) continue
+    try {
+      const { account: usable } = await tokenRefresher.refreshIfNeeded(
+        acc,
+        this.accountManager.toAuthDetails(acc),
+        toast
+      )
+      if (usable.isHealthy) {
         await usageTracker.syncNow(usable, this.accountManager.toAuthDetails(usable))
-      } catch (e) {
-        logger.warn('Startup usage fetch failed; keeping stored value', {
-          email: acc.email,
-          error: e instanceof Error ? e.message : String(e)
-        })
       }
+    } catch (e) {
+      logger.warn('Startup usage fetch failed; keeping stored value', {
+        email: acc.email,
+        error: e instanceof Error ? e.message : String(e)
+      })
     }
   }
 
   private logUsageSummary(showToast?: ToastFunction): void {
-    if (!this.accountManager) return
-    const accounts = this.accountManager.getAccounts()
-    if (!accounts.length) return
+    const acc = this.accountManager?.getAccount()
+    if (!acc) return
 
-    for (const acc of accounts) {
-      const { used, limit, pct } = summarizeUsage(acc.usedCount ?? 0, acc.limitCount ?? 0)
-      if (limit > 0) {
-        const msg = `Kiro usage (${acc.email}): ${used}/${limit} (${pct}%)`
-        logger.log(msg)
-        if (showToast) {
-          const variant = pct >= 90 ? 'warning' : 'info'
-          setTimeout(() => showToast(msg, variant), 3000)
-        }
-      } else if (used > 0) {
-        const msg = `Kiro usage (${acc.email}): ${used} requests used`
-        logger.log(msg)
-        if (showToast) setTimeout(() => showToast(msg, 'info'), 3000)
+    const { used, limit, pct } = summarizeUsage(acc.usedCount ?? 0, acc.limitCount ?? 0)
+    if (limit > 0) {
+      const msg = `Kiro usage (${acc.email}): ${used}/${limit} (${pct}%)`
+      logger.log(msg)
+      if (showToast) {
+        const variant = pct >= 90 ? 'warning' : 'info'
+        setTimeout(() => showToast(msg, variant), 3000)
       }
+    } else if (used > 0) {
+      const msg = `Kiro usage (${acc.email}): ${used} requests used`
+      logger.log(msg)
+      if (showToast) setTimeout(() => showToast(msg, 'info'), 3000)
     }
   }
 
-  setAccountManager(am: any): void {
+  setAccountManager(am: AccountManager): void {
     this.accountManager = am
   }
 

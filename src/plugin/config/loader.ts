@@ -2,13 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import * as logger from '../logger'
-import {
-  AccountSelectionStrategySchema,
-  DEFAULT_CONFIG,
-  KiroConfigSchema,
-  RegionSchema,
-  type KiroConfig
-} from './schema'
+import { DEFAULT_CONFIG, KiroConfigSchema, RegionSchema, type KiroConfig } from './schema'
 
 function getConfigDir(): string {
   const platform = process.platform
@@ -104,12 +98,6 @@ function applyEnvOverrides(config: KiroConfig): KiroConfig {
 
   return {
     ...config,
-
-    account_selection_strategy: env.KIRO_ACCOUNT_SELECTION_STRATEGY
-      ? AccountSelectionStrategySchema.catch('lowest-usage').parse(
-          env.KIRO_ACCOUNT_SELECTION_STRATEGY
-        )
-      : config.account_selection_strategy,
 
     default_region: env.KIRO_DEFAULT_REGION
       ? RegionSchema.catch('us-east-1').parse(env.KIRO_DEFAULT_REGION)

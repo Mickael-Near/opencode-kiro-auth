@@ -1,4 +1,5 @@
-import { KiroAuthDetails, ManagedAccount } from './types'
+import type { KiroAuthDetails, ManagedAccount } from './types'
+import type { UsageSnapshot } from './usage-rpc'
 
 export async function fetchUsageLimits(auth: KiroAuthDetails): Promise<any> {
   // Try different parameter combinations
@@ -97,37 +98,15 @@ export function summarizeUsage(
   return { used, limit, pct }
 }
 
-// Pooled quota across every managed account, since account rotation spends from
-// all of them. Accounts Kiro has not reported an allowance for contribute their
-// consumption but no allowance, which is what the raw values already express.
-export function aggregateUsage(accounts: readonly ManagedAccount[]): {
-  used: number
-  limit: number
-  pct: number
-  accounts: number
-} {
-  let used = 0
-  let limit = 0
-  for (const account of accounts) {
-    used += account.usedCount ?? 0
-    limit += account.limitCount ?? 0
-  }
-  return { ...summarizeUsage(used, limit), accounts: accounts.length }
+/** Quota figures for the one account, or an empty unconnected snapshot. */
+export function usageSnapshot(account: ManagedAccount | null): UsageSnapshot {
+  if (!account) return { used: 0, limit: 0, pct: 0, connected: false }
+  return { ...summarizeUsage(account.usedCount ?? 0, account.limitCount ?? 0), connected: true }
 }
 
-export function updateAccountQuota(
-  account: ManagedAccount,
-  usage: any,
-  accountManager?: any
-): void {
-  const meta = {
-    usedCount: usage.usedCount || 0,
-    limitCount: usage.limitCount || 0,
-    email: usage.email
-  }
-  account.usedCount = meta.usedCount
-  account.limitCount = meta.limitCount
+export function updateAccountQuota(account: ManagedAccount, usage: any): void {
+  account.usedCount = usage.usedCount || 0
+  account.limitCount = usage.limitCount || 0
   account.usageSyncedAt = Date.now()
   if (usage.email) account.email = usage.email
-  if (accountManager) accountManager.updateUsage(account.id, meta)
 }

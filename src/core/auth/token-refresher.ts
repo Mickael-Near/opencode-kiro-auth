@@ -1,6 +1,6 @@
 import type { AccountRepository } from '../../infrastructure/database/account-repository'
 import { accessTokenExpired } from '../../kiro/auth'
-import type { AccountManager } from '../../plugin/accounts'
+import type { AccountManager } from '../../plugin/account'
 import { KiroTokenRefreshError } from '../../plugin/errors'
 import * as logger from '../../plugin/logger'
 import { refreshAccessToken } from '../../plugin/token'
@@ -11,14 +11,13 @@ type ToastFunction = (message: string, variant: 'info' | 'warning' | 'success' |
 interface TokenRefresherConfig {
   token_expiry_buffer_ms: number
   auto_sync_kiro_cli: boolean
-  account_selection_strategy: 'sticky' | 'round-robin' | 'lowest-usage'
 }
 
 export class TokenRefresher {
-  private refreshInFlight = new Map<
-    string,
-    Promise<{ account: ManagedAccount; shouldContinue: boolean }>
-  >()
+  private refreshInFlight: Promise<{
+    account: ManagedAccount
+    shouldContinue: boolean
+  }> | null = null
 
   constructor(
     private config: TokenRefresherConfig,
@@ -38,15 +37,12 @@ export class TokenRefresher {
 
     // Concurrent requests can see the same expired token. Refresh tokens
     // rotate, so a second refresh would invalidate the first; share one.
-    const inFlight = this.refreshInFlight.get(account.id)
-    if (inFlight) return inFlight
+    if (this.refreshInFlight) return this.refreshInFlight
 
     const refresh = this.performRefresh(account, auth, showToast).finally(() => {
-      if (this.refreshInFlight.get(account.id) === refresh) {
-        this.refreshInFlight.delete(account.id)
-      }
+      if (this.refreshInFlight === refresh) this.refreshInFlight = null
     })
-    this.refreshInFlight.set(account.id, refresh)
+    this.refreshInFlight = refresh
     return refresh
   }
 
@@ -57,9 +53,7 @@ export class TokenRefresher {
   ): Promise<{ account: ManagedAccount; shouldContinue: boolean }> {
     try {
       const newAuth = await refreshAccessToken(auth)
-      this.accountManager.updateFromAuth(account, newAuth)
-      // Persist only the updated account instead of all accounts — avoids
-      // invalidating the whole AccountCache on every token refresh.
+      this.accountManager.updateFromAuth(newAuth)
       await this.repository.save(account)
       return { account, shouldContinue: false }
     } catch (e: any) {
@@ -73,20 +67,18 @@ export class TokenRefresher {
     }
 
     this.repository.invalidateCache()
-    const accounts = await this.repository.findAll()
-    const synced = accounts.find((a: ManagedAccount) => a.id === account.id)
+    const synced = await this.repository.load()
 
     if (synced && synced.accessToken !== account.accessToken) {
-      this.accountManager.updateFromAuth(account, this.accountManager.toAuthDetails(synced))
-      await this.repository.batchSave(this.accountManager.getAccounts())
+      this.accountManager.setAccount(synced)
       logger.debug('Force refresh: recovered newer token from CLI sync')
       return
     }
 
     try {
       const newAuth = await refreshAccessToken(auth)
-      this.accountManager.updateFromAuth(account, newAuth)
-      await this.repository.batchSave(this.accountManager.getAccounts())
+      this.accountManager.updateFromAuth(newAuth)
+      await this.repository.save(account)
       logger.debug('Force refresh: token refreshed via OIDC')
     } catch (e: any) {
       logger.warn('Force refresh failed, will retry with current token', {
@@ -110,8 +102,7 @@ export class TokenRefresher {
     }
 
     this.repository.invalidateCache()
-    const accounts = await this.repository.findAll()
-    const stillAcc = accounts.find((a: ManagedAccount) => a.id === account.id)
+    const stillAcc = await this.repository.load()
 
     if (
       stillAcc &&
@@ -121,6 +112,7 @@ export class TokenRefresher {
       )
     ) {
       showToast('Credentials recovered from Kiro CLI sync.', 'info')
+      this.accountManager.setAccount(stillAcc)
       return { account: stillAcc, shouldContinue: true }
     }
 
@@ -135,8 +127,7 @@ export class TokenRefresher {
         error.message.includes('Invalid grant provided') ||
         error.message.includes('Client is expired'))
     ) {
-      this.accountManager.markUnhealthy(account, error.code || error.message)
-      await this.repository.batchSave(this.accountManager.getAccounts())
+      this.accountManager.markUnhealthy(error.code || error.message)
       return { account, shouldContinue: true }
     }
 

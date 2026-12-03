@@ -2,7 +2,7 @@ import type { Rpc } from '@opencode/plugin'
 import { z } from 'zod'
 
 /**
- * Kiro credit quota, pooled over every account the plugin manages.
+ * Kiro credit quota for the plugin's single account.
  *
  * Kiro bills credits against a monthly allowance rather than tokens against a
  * price, so OpenCode's own cost accounting cannot express it: it multiplies token
@@ -16,8 +16,8 @@ export const UsageSnapshot = z.object({
   limit: z.number(),
   /** `used` over `limit` as a whole percentage, 0 when the allowance is unknown. */
   pct: z.number(),
-  /** Accounts the figures cover. 0 means the plugin manages no account yet. */
-  accounts: z.number()
+  /** Whether the plugin has an authenticated Kiro account. */
+  connected: z.boolean()
 })
 
 export type UsageSnapshot = z.infer<typeof UsageSnapshot>

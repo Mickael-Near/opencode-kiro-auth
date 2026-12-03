@@ -12,7 +12,7 @@ export const USAGE_WARNING_PCT = 90
  * bare credit count rather than a misleading `x/0 (0%)`.
  */
 export function formatUsageLabel(snapshot: UsageSnapshot | undefined): string {
-  if (!snapshot || snapshot.accounts === 0) return ''
+  if (!snapshot || !snapshot.connected) return ''
   if (snapshot.limit <= 0) return snapshot.used > 0 ? `Kiro ${snapshot.used}` : ''
   return `Kiro ${snapshot.used}/${snapshot.limit} (${snapshot.pct}%)`
 }

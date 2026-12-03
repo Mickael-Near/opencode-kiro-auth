@@ -55,8 +55,7 @@ describe('TokenRefresher', () => {
     const refresher = new TokenRefresher(
       {
         token_expiry_buffer_ms: 300_000,
-        auto_sync_kiro_cli: false,
-        account_selection_strategy: 'sticky'
+        auto_sync_kiro_cli: false
       },
       { updateFromAuth } as any,
       async () => {},

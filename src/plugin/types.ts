@@ -129,5 +129,3 @@ export interface ModelRequestFields {
   thinking?: { type: ThinkingType }
   output_config?: { effort: Effort }
 }
-
-export type AccountSelectionStrategy = 'sticky' | 'round-robin' | 'lowest-usage'

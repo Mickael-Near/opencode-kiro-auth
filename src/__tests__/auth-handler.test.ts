@@ -45,16 +45,16 @@ function makeAuth(): KiroAuthDetails {
 
 function makeManager(acc: ManagedAccount) {
   return {
-    getAccounts: () => [acc],
+    getAccount: () => acc,
     toAuthDetails: () => makeAuth(),
     updateUsage: () => {}
   }
 }
 
 const fakeRepo: any = {
-  batchSave: async () => {},
+  save: async () => {},
   invalidateCache: () => {},
-  findAll: async () => []
+  load: async () => null
 }
 
 const CREDIT_RESPONSE = JSON.stringify({
@@ -79,7 +79,7 @@ describe('AuthHandler.refreshUsageFromApi', () => {
       { usage_tracking_enabled: true, token_expiry_buffer_ms: 300000, auto_sync_kiro_cli: false },
       fakeRepo
     )
-    handler.setAccountManager(makeManager(acc))
+    handler.setAccountManager(makeManager(acc) as any)
 
     const original = globalThis.fetch
     globalThis.fetch = mock(async () => new Response(CREDIT_RESPONSE, { status: 200 })) as any
@@ -98,7 +98,7 @@ describe('AuthHandler.refreshUsageFromApi', () => {
       { usage_tracking_enabled: true, token_expiry_buffer_ms: 300000, auto_sync_kiro_cli: false },
       fakeRepo
     )
-    handler.setAccountManager(makeManager(acc))
+    handler.setAccountManager(makeManager(acc) as any)
 
     const original = globalThis.fetch
     globalThis.fetch = mock(async () => new Response('boom', { status: 500 })) as any
@@ -116,7 +116,7 @@ describe('AuthHandler.refreshUsageFromApi', () => {
       { usage_tracking_enabled: true, token_expiry_buffer_ms: 300000, auto_sync_kiro_cli: false },
       fakeRepo
     )
-    handler.setAccountManager(makeManager(acc))
+    handler.setAccountManager(makeManager(acc) as any)
 
     let calls = 0
     const original = globalThis.fetch

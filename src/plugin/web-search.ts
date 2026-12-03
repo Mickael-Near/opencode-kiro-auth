@@ -1,5 +1,5 @@
 import { KIRO_CONSTANTS } from '../constants.js'
-import type { AccountManager } from './accounts.js'
+import type { AccountManager } from './account.js'
 import * as logger from './logger.js'
 import { resolveActiveAuth } from './token.js'
 

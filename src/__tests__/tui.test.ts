@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { UsageSnapshot } from '../plugin/usage-rpc.js'
 import cliPlugin from '../tui.js'
 
-const SNAPSHOT: UsageSnapshot = { used: 1691.37, limit: 2000, pct: 85, accounts: 1 }
+const SNAPSHOT: UsageSnapshot = { used: 1691.37, limit: 2000, pct: 85, connected: true }
 
 function makeContext(get: () => Promise<UsageSnapshot> = async () => SNAPSHOT): {
   context: any
@@ -86,6 +86,6 @@ describe('kiro CLI plugin', () => {
 
     await cliPlugin.setup(context)
 
-    expect(() => push({ used: 1900, limit: 2000, pct: 95, accounts: 1 })).not.toThrow()
+    expect(() => push({ used: 1900, limit: 2000, pct: 95, connected: true })).not.toThrow()
   })
 })

@@ -1,6 +1,6 @@
 import { GenerateAssistantResponseCommand } from '@aws/codewhisperer-streaming-client'
 import type { AccountRepository } from '../../infrastructure/database/account-repository'
-import type { AccountManager } from '../../plugin/accounts'
+import type { AccountManager } from '../../plugin/account'
 import type { KiroConfig } from '../../plugin/config'
 import { parseThinkingRequest } from '../../plugin/effort'
 import { isPermanentError } from '../../plugin/health'
@@ -15,7 +15,6 @@ import type {
   SdkPreparedRequest,
   ThinkingRequest
 } from '../../plugin/types'
-import { AccountSelector } from '../account/account-selector'
 import { UsageTracker } from '../account/usage-tracker'
 import { TokenRefresher } from '../auth/token-refresher'
 import { ErrorHandler } from './error-handler'
@@ -28,7 +27,6 @@ const KIRO_API_PATTERN = /^(https?:\/\/)?q\.[a-z0-9-]+\.amazonaws\.com/
 const REAUTH_FAILURE_COOLDOWN_MS = 60000
 
 export class RequestHandler {
-  private accountSelector: AccountSelector
   private tokenRefresher: TokenRefresher
   private errorHandler: ErrorHandler
   private responseHandler: ResponseHandler
@@ -36,6 +34,7 @@ export class RequestHandler {
   private retryStrategy: RetryStrategy
   private reauthInFlight: Promise<boolean> | null = null
   private lastFailedReauthAt = 0
+  private triedEmptySync = false
   private activeRequests = 0
   private requestWaiters: Array<() => void> = []
 
@@ -45,11 +44,10 @@ export class RequestHandler {
     private repository: AccountRepository,
     private reauthenticate?: () => Promise<void>
   ) {
-    this.accountSelector = new AccountSelector(accountManager, config, syncFromKiroCli, repository)
     this.tokenRefresher = new TokenRefresher(config, accountManager, syncFromKiroCli, repository)
-    this.errorHandler = new ErrorHandler(config, accountManager, repository)
+    this.errorHandler = new ErrorHandler(config, accountManager)
     this.responseHandler = new ResponseHandler()
-    this.usageTracker = new UsageTracker(config, accountManager, repository)
+    this.usageTracker = new UsageTracker(config, accountManager)
     this.retryStrategy = new RetryStrategy(config)
   }
 
@@ -100,7 +98,6 @@ export class RequestHandler {
 
     let retry = 0
     let bearerRetried = false
-    let consecutiveNullAccounts = 0
     const retryContext = this.retryStrategy.createContext()
 
     while (true) {
@@ -109,39 +106,44 @@ export class RequestHandler {
         throw new Error(check.error)
       }
 
-      if (this.allAccountsPermanentlyUnhealthy()) {
+      let acc = await this.ensureAccount()
+      if (acc && !acc.isHealthy) {
+        acc = this.accountManager.recoverIfPossible()
+      }
+
+      if (!acc || this.accountManager.isPermanentlyUnhealthy()) {
         const reauthed = await this.triggerReauth(showToast)
         if (!reauthed) {
-          throw new Error('All accounts are permanently unhealthy. Please re-authenticate.')
+          throw new Error('No usable Kiro account. Please re-authenticate.')
         }
         continue
       }
 
-      let acc = await this.accountSelector.selectHealthyAccount(showToast).catch(async (e) => {
-        if (e instanceof Error && e.message.includes('reauth required')) {
-          const reauthed = await this.triggerReauth(showToast)
-          if (!reauthed)
-            throw new Error('All accounts are unhealthy or rate-limited. Please re-authenticate.')
-          return null
+      const wait = this.accountManager.getRateLimitWait()
+      if (wait > 0) {
+        if (wait >= 30000) {
+          throw new Error(
+            `Kiro account is rate-limited for another ${Math.ceil(wait / 1000)}s. Try again later.`
+          )
         }
-        throw e
-      })
-      if (!acc) {
-        consecutiveNullAccounts++
-        const backoffDelay = Math.min(1000 * Math.pow(2, consecutiveNullAccounts - 1), 10000)
-        await this.sleep(backoffDelay)
+        showToast(`Kiro account rate-limited. Waiting ${Math.ceil(wait / 1000)}s...`, 'warning')
+        await this.sleep(wait)
         continue
       }
 
-      consecutiveNullAccounts = 0
-      const auth = this.accountManager.toAuthDetails(acc)
-
-      const tokenResult = await this.tokenRefresher.refreshIfNeeded(acc, auth, showToast)
+      const tokenResult = await this.tokenRefresher.refreshIfNeeded(
+        acc,
+        this.accountManager.toAuthDetails(acc),
+        showToast
+      )
       if (tokenResult.shouldContinue) {
         acc = tokenResult.account
         await this.sleep(500)
         continue
       }
+
+      // Re-read after a possible refresh so the request uses the new token.
+      const auth = this.accountManager.toAuthDetails(acc)
 
       const sdkPrep = this.prepareSdkRequest(
         init?.body,
@@ -224,9 +226,6 @@ export class RequestHandler {
             if (errorResult.forceRefresh) {
               await this.tokenRefresher.forceRefresh(acc, this.accountManager.toAuthDetails(acc))
             }
-            if (errorResult.switchAccount) {
-              continue
-            }
             continue
           }
 
@@ -269,6 +268,25 @@ export class RequestHandler {
 
   private extractModel(url: string): string | null {
     return url.match(/models\/([^/:]+)/)?.[1] || null
+  }
+
+  /** Load the current account, syncing Kiro CLI once when the DB is empty. */
+  private async ensureAccount(): Promise<ManagedAccount | null> {
+    const current = this.accountManager.getAccount()
+    if (current || !this.config.auto_sync_kiro_cli || this.triedEmptySync) return current
+
+    this.triedEmptySync = true
+    try {
+      await syncFromKiroCli()
+      this.repository.invalidateCache()
+      const loaded = await this.repository.load()
+      if (loaded) this.accountManager.setAccount(loaded)
+    } catch (e) {
+      logger.warn('Kiro CLI sync failed while looking for an account', {
+        error: e instanceof Error ? e.message : String(e)
+      })
+    }
+    return this.accountManager.getAccount()
   }
 
   private prepareSdkRequest(
@@ -409,12 +427,10 @@ export class RequestHandler {
       await this.reauthenticate!()
 
       this.repository.invalidateCache()
-      const accounts = await this.repository.findAll()
-      for (const acc of accounts) {
-        this.accountManager.addAccount(acc)
-      }
+      const account = await this.repository.load()
+      if (account) this.accountManager.setAccount(account)
 
-      if (!this.hasUsableAccount(accounts)) {
+      if (!account) {
         logger.warn('Re-auth completed but no usable Kiro account was found')
         showToast('Re-authentication completed but no usable Kiro account was found.', 'error')
         return false
@@ -426,21 +442,6 @@ export class RequestHandler {
       logger.error('Re-auth failed', e instanceof Error ? e : new Error(String(e)))
       return false
     }
-  }
-
-  private hasUsableAccount(accounts: ManagedAccount[]): boolean {
-    const now = Date.now()
-    return accounts.some(
-      (acc) => acc.isHealthy && acc.expiresAt > now && !isPermanentError(acc.unhealthyReason)
-    )
-  }
-
-  private allAccountsPermanentlyUnhealthy(): boolean {
-    const accounts = this.accountManager.getAccounts()
-    if (accounts.length === 0) {
-      return false
-    }
-    return accounts.every((acc) => !acc.isHealthy && isPermanentError(acc.unhealthyReason))
   }
 
   private sleep(ms: number): Promise<void> {

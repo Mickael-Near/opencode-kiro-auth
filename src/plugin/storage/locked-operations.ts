@@ -36,85 +36,45 @@ export async function withDatabaseLock<T>(dbPath: string, fn: () => Promise<T>):
   }
 }
 
-export function mergeAccounts(
-  existing: ManagedAccount[],
-  incoming: ManagedAccount[]
-): ManagedAccount[] {
-  const accountMap = new Map<string, ManagedAccount>()
+/**
+ * Merge a write for the current account with the row already on disk.
+ *
+ * Several plugin processes share the same database, some with figures read long
+ * ago, so the latest Kiro report wins: credits drop back at the monthly reset.
+ * A write for a different account replaces the row instead of merging.
+ */
+export function mergeAccount(existing: ManagedAccount, incoming: ManagedAccount): ManagedAccount {
+  if (existing.id !== incoming.id) return incoming
 
-  for (const acc of existing) {
-    accountMap.set(acc.id, acc)
+  const incomingHasPermanentError = isPermanentError(incoming.unhealthyReason)
+  const hasPermanentError = isPermanentError(existing.unhealthyReason) || incomingHasPermanentError
+  const incomingRecovered = incoming.isHealthy && !incomingHasPermanentError
+  const usageSource =
+    (incoming.usageSyncedAt || 0) > (existing.usageSyncedAt || 0) ? incoming : existing
+
+  return {
+    ...existing,
+    ...incoming,
+    lastUsed: Math.max(existing.lastUsed || 0, incoming.lastUsed || 0),
+    usedCount: usageSource.usedCount,
+    limitCount: usageSource.limitCount,
+    usageSyncedAt: usageSource.usageSyncedAt,
+    rateLimitResetTime: Math.max(
+      existing.rateLimitResetTime || 0,
+      incoming.rateLimitResetTime || 0
+    ),
+    isHealthy: incomingRecovered
+      ? true
+      : hasPermanentError
+        ? false
+        : existing.isHealthy || incoming.isHealthy,
+    unhealthyReason: incomingRecovered
+      ? undefined
+      : incoming.unhealthyReason || existing.unhealthyReason,
+    recoveryTime: incomingRecovered ? undefined : incoming.recoveryTime || existing.recoveryTime,
+    failCount: incomingRecovered
+      ? incoming.failCount || 0
+      : Math.max(existing.failCount || 0, incoming.failCount || 0),
+    lastSync: Math.max(existing.lastSync || 0, incoming.lastSync || 0)
   }
-
-  for (const acc of incoming) {
-    const existingAcc = accountMap.get(acc.id)
-
-    if (existingAcc) {
-      const incomingHasPermanentError = isPermanentError(acc.unhealthyReason)
-      const hasPermanentError =
-        isPermanentError(existingAcc.unhealthyReason) || incomingHasPermanentError
-      const incomingRecovered = acc.isHealthy && !incomingHasPermanentError
-      // Several processes write the same row, some with figures read long ago,
-      // so the latest Kiro report wins: credits drop back at the monthly reset.
-      const usageSource =
-        (acc.usageSyncedAt || 0) > (existingAcc.usageSyncedAt || 0) ? acc : existingAcc
-
-      accountMap.set(acc.id, {
-        ...existingAcc,
-        ...acc,
-        lastUsed: Math.max(existingAcc.lastUsed || 0, acc.lastUsed || 0),
-        usedCount: usageSource.usedCount,
-        limitCount: usageSource.limitCount,
-        usageSyncedAt: usageSource.usageSyncedAt,
-        rateLimitResetTime: Math.max(
-          existingAcc.rateLimitResetTime || 0,
-          acc.rateLimitResetTime || 0
-        ),
-        isHealthy: incomingRecovered
-          ? true
-          : hasPermanentError
-            ? false
-            : existingAcc.isHealthy || acc.isHealthy,
-        unhealthyReason: incomingRecovered
-          ? undefined
-          : acc.unhealthyReason || existingAcc.unhealthyReason,
-        recoveryTime: incomingRecovered ? undefined : acc.recoveryTime || existingAcc.recoveryTime,
-        failCount: incomingRecovered
-          ? acc.failCount || 0
-          : Math.max(existingAcc.failCount || 0, acc.failCount || 0),
-        lastSync: Math.max(existingAcc.lastSync || 0, acc.lastSync || 0)
-      })
-    } else {
-      accountMap.set(acc.id, acc)
-    }
-  }
-
-  return Array.from(accountMap.values())
-}
-
-export function deduplicateAccounts(accounts: ManagedAccount[]): ManagedAccount[] {
-  const accountMap = new Map<string, ManagedAccount>()
-
-  for (const acc of accounts) {
-    const existing = accountMap.get(acc.id)
-    if (!existing) {
-      accountMap.set(acc.id, acc)
-      continue
-    }
-
-    const currLastUsed = acc.lastUsed || 0
-    const existLastUsed = existing.lastUsed || 0
-
-    if (currLastUsed > existLastUsed) {
-      accountMap.set(acc.id, acc)
-    } else if (currLastUsed === existLastUsed) {
-      const currAddedAt = acc.expiresAt || 0
-      const existAddedAt = existing.expiresAt || 0
-      if (currAddedAt > existAddedAt) {
-        accountMap.set(acc.id, acc)
-      }
-    }
-  }
-
-  return Array.from(accountMap.values())
 }
