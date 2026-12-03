@@ -53,7 +53,8 @@ function buildCodeWhispererRequest(
   auth: KiroAuthDetails,
   think = false,
   budget = 20000,
-  showToast?: ToastFunction
+  showToast?: ToastFunction,
+  historyImageTurns = 0
 ): TransformResult {
   const req = typeof body === 'string' ? JSON.parse(body) : body
   const { messages, tools, system } = req
@@ -77,7 +78,7 @@ function buildCodeWhispererRequest(
   const normalizedTools = Array.isArray(tools) ? tools : []
   const toolNameRegistry = createToolNameRegistry(normalizedTools)
   const cwTools = convertToolsToCodeWhisperer(normalizedTools, toolNameRegistry)
-  let history = buildHistory(msgs, resolved)
+  let history = buildHistory(msgs, resolved, historyImageTurns)
 
   const curMsg = msgs[msgs.length - 1]
   if (!curMsg) throw new Error('Empty')
@@ -302,7 +303,8 @@ export function transformToSdkRequest(
   auth: KiroAuthDetails,
   thinking: ThinkingRequest = { kind: 'default' },
   showToast?: ToastFunction,
-  effortConfig?: EffortConfig
+  effortConfig?: EffortConfig,
+  historyImageTurns = 0
 ): SdkPreparedRequest {
   const resolvedModel = resolveKiroModel(model)
   // Models with a native thinking schema are steered through
@@ -316,7 +318,8 @@ export function transformToSdkRequest(
     auth,
     promptThinking,
     thinking.kind === 'on' ? thinking.budget : undefined,
-    showToast
+    showToast,
+    historyImageTurns
   )
 
   const modelRequestFields = resolveModelRequestFields(

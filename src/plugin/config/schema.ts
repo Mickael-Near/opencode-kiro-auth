@@ -89,6 +89,20 @@ export const KiroConfigSchema = z.object({
   enable_log_api_request: z.boolean().default(false),
 
   /**
+   * How many recent user turns keep their images in the replayed history.
+   * Zero keeps all images; 1 keeps only the current turn, 2 the current and
+   * previous turn, and so on. Dropped images are replaced by a text note.
+   */
+  history_image_turns: z.number().int().min(0).max(100).default(0),
+
+  /**
+   * Kiro requests allowed in flight at once. The old global serialization
+   * matched single-account pacing, but stalls parallel subagents. A small
+   * limit keeps concurrency while leaving the 429 retry path in control.
+   */
+  max_concurrent_requests: z.number().int().min(1).max(10).default(2),
+
+  /**
    * Default effort level for thinking models. Controls reasoning depth.
    * When set, this overrides the automatic budget-based mapping.
    * Values: 'low', 'medium', 'high', 'xhigh', 'max'. A level the model rejects
@@ -127,6 +141,8 @@ export const DEFAULT_CONFIG: KiroConfig = {
   usage_tracking_enabled: true,
   auto_sync_kiro_cli: true,
   enable_log_api_request: false,
+  history_image_turns: 0,
+  max_concurrent_requests: 2,
   auto_effort_mapping: true,
   web_search_enabled: true
 }

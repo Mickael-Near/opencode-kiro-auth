@@ -64,7 +64,13 @@ export function convertToOpenAI(event: StreamEvent, id: string, model: string): 
     ;(base as any).usage = {
       prompt_tokens: event.usage?.input_tokens || 0,
       completion_tokens: event.usage?.output_tokens || 0,
-      total_tokens: (event.usage?.input_tokens || 0) + (event.usage?.output_tokens || 0)
+      total_tokens: (event.usage?.input_tokens || 0) + (event.usage?.output_tokens || 0),
+      // @ai-sdk/openai-compatible maps this to inputTokens.cacheRead, which is
+      // what OpenCode records and shows as cache reads.
+      prompt_tokens_details: {
+        cached_tokens: event.usage?.cache_read_input_tokens || 0,
+        cache_write_tokens: event.usage?.cache_creation_input_tokens || 0
+      }
     }
   } else {
     // Skip Anthropic-specific events that @ai-sdk/openai-compatible doesn't understand

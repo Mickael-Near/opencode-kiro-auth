@@ -192,20 +192,24 @@ describe('CodeWhisperer tool compatibility', () => {
     const names = converted.map((tool) => tool.toolSpecification.name)
 
     expect(converted).toHaveLength(4)
-    expect(names[0]).toBe('search_docs')
+    expect(names).toContain('search_docs')
+    expect(names).toEqual([...names].sort())
     expect(new Set(names).size).toBe(names.length)
     for (const name of names) {
       expect(name.length).toBeLessThanOrEqual(64)
       expect(name).toMatch(/^[A-Za-z][A-Za-z0-9_]*$/)
     }
-    expect(names[1]).not.toBe(LONG_TOOL_NAME)
-    expect(names[2]).not.toBe(secondLongName)
-    expect(names[1]).not.toBe(names[2])
-    expect([...toolSpec(converted, 1).description]).toHaveLength(1024)
+    expect(names).not.toContain(LONG_TOOL_NAME)
+    expect(names).not.toContain(secondLongName)
+    const capped = converted.find((tool) => tool.toolSpecification.description.startsWith('😀'))
+    expect([...capped!.toolSpecification.description]).toHaveLength(1024)
 
+    // The wire order is stable across discovery order, so the cacheable tool
+    // prefix does not change when MCP servers enumerate tools differently.
     const reordered = convertToolsToCodeWhisperer([input[2], input[1]])
-    expect(toolSpec(reordered, 0).name).toBe(names[2])
-    expect(toolSpec(reordered, 1).name).toBe(names[1])
+    expect(reordered.map((tool) => tool.toolSpecification.name)).toEqual(
+      [...reordered.map((tool) => tool.toolSpecification.name)].sort()
+    )
   })
 
   test('never lets a generated alias shadow an existing valid tool name', () => {
@@ -221,11 +225,12 @@ describe('CodeWhisperer tool compatibility', () => {
 
     const converted = convertToolsToCodeWhisperer(tools)
     const reversed = convertToolsToCodeWhisperer([...tools].reverse())
+    const names = converted.map((tool) => tool.toolSpecification.name)
 
-    expect(toolSpec(converted, 0).name).toBe(firstGeneratedAlias)
-    expect(toolSpec(converted, 1).name).not.toBe(firstGeneratedAlias)
-    expect(toolSpec(reversed, 0).name).toBe(toolSpec(converted, 1).name)
-    expect(toolSpec(reversed, 1).name).toBe(firstGeneratedAlias)
+    expect(names).toHaveLength(2)
+    expect(names).toContain(firstGeneratedAlias)
+    expect(names.filter((name) => name !== firstGeneratedAlias)).toHaveLength(1)
+    expect(reversed).toEqual(converted)
   })
 
   test('never resolves aliases through Object prototype properties', () => {

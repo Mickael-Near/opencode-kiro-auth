@@ -8,78 +8,74 @@ import type { CodeWhispererMessage } from '../../plugin/types'
 import { getContentText } from './message-transformer.js'
 import { deduplicateToolResults } from './tool-transformer.js'
 
+const INTERMEDIATE_TOOL_TEXT = '[system: tool calling continues]'
+
 /**
- * Collapse agentic loop sequences in the built history.
+ * Collapse agentic loop narration in the built history.
  *
- * Each agentic iteration gets a fresh conversationId, so the model re-derives its preamble
- * (intent detection, greeting) every iteration. When replayed for the next user turn, the
- * model sees duplicate preambles and gets confused.
+ * Each agentic iteration re-derives its preamble (intent detection, greeting), so
+ * later tool-call turns repeat text that confuses the model when replayed. Keep
+ * only the first assistant text of each run and all tool_use/tool_result pairs.
  *
- * Strips text from intermediate ASST(toolUses)→USER(toolResults) pairs, keeping only the
- * first assistant text and all tool_use/tool_result pairs.
+ * The replacement happens the first time a later tool-call turn is replayed, not
+ * once its tool result arrives. Waiting for the result rewrites history that an
+ * earlier request already sent, which breaks Kiro's content-prefix prompt cache
+ * and re-bills the intervening tool output. Rendering the final form immediately
+ * keeps the prefix byte-stable across steps.
  */
 export function collapseAgenticLoops(history: CodeWhispererMessage[]): CodeWhispererMessage[] {
   if (history.length < 4) return history
 
-  const result: CodeWhispererMessage[] = []
-  let i = 0
+  let seenToolCall = false
+  let changed = false
 
-  while (i < history.length) {
-    const entry = history[i]
-
-    if (
-      entry?.assistantResponseMessage?.toolUses &&
-      i + 1 < history.length &&
-      history[i + 1]?.userInputMessage?.userInputMessageContext?.toolResults
-    ) {
-      const seqStart = i
-
-      let j = i
-      while (j < history.length) {
-        const asst = history[j]
-        if (!asst?.assistantResponseMessage?.toolUses) break
-        const nextUser = j + 1 < history.length ? history[j + 1] : null
-        if (!nextUser?.userInputMessage?.userInputMessageContext?.toolResults) break
-        j += 2
-      }
-
-      const seqEnd = j
-      const pairCount = (seqEnd - seqStart) / 2
-
-      if (pairCount > 1) {
-        for (let k = seqStart; k < seqEnd; k += 2) {
-          const asst = history[k]
-          const user = history[k + 1]
-
-          if (k === seqStart) {
-            result.push(asst!)
-          } else {
-            result.push({
-              assistantResponseMessage: {
-                content: '[system: tool calling continues]',
-                toolUses: asst!.assistantResponseMessage!.toolUses
-              }
-            })
-          }
-          result.push(user!)
-        }
-      } else {
-        for (let k = seqStart; k < seqEnd; k++) {
-          result.push(history[k]!)
-        }
-      }
-
-      i = seqEnd
-    } else {
-      result.push(entry!)
-      i++
+  const result = history.map((entry) => {
+    const user = entry.userInputMessage
+    if (user && !user.userInputMessageContext?.toolResults) {
+      // A real user turn starts a new agentic run, so its first tool-call
+      // narration stays intact.
+      seenToolCall = false
+      return entry
     }
-  }
 
-  return result
+    const response = entry.assistantResponseMessage
+    if (!response?.toolUses?.length) return entry
+    if (!seenToolCall) {
+      seenToolCall = true
+      return entry
+    }
+    if (!response.content || response.content === INTERMEDIATE_TOOL_TEXT) return entry
+
+    changed = true
+    return {
+      assistantResponseMessage: { ...response, content: INTERMEDIATE_TOOL_TEXT }
+    }
+  })
+
+  return changed ? result : history
 }
 
-export function buildHistory(msgs: any[], resolved: string): CodeWhispererMessage[] {
+/**
+ * Indices of the user messages whose images stay attached to history.
+ * `historyImageTurns` counts user turns from the end, the current turn included.
+ * Zero keeps every image, preserving the historical behaviour.
+ */
+function imageTurnWindow(msgs: any[], historyImageTurns: number): Set<number> | null {
+  if (historyImageTurns <= 0) return null
+
+  const userIndices: number[] = []
+  for (let i = 0; i < msgs.length; i++) {
+    if (msgs[i]?.role === 'user') userIndices.push(i)
+  }
+  return new Set(userIndices.slice(Math.max(0, userIndices.length - historyImageTurns)))
+}
+
+export function buildHistory(
+  msgs: any[],
+  resolved: string,
+  historyImageTurns = 0
+): CodeWhispererMessage[] {
+  const imageTurns = imageTurnWindow(msgs, historyImageTurns)
   let history: CodeWhispererMessage[] = []
   for (let i = 0; i < msgs.length - 1; i++) {
     const m = msgs[i]
@@ -103,10 +99,14 @@ export function buildHistory(msgs: any[], resolved: string): CodeWhispererMessag
 
         const unifiedImages = extractAllImages(m.content)
         if (unifiedImages.length > 0) {
-          const { images, omitted } = convertImagesToKiroFormat(unifiedImages)
-          uim.images = images
-          if (omitted > 0) {
-            uim.content += `\n\n[${omitted} image(s) omitted due to API limits]`
+          if (imageTurns !== null && !imageTurns.has(i)) {
+            uim.content += `\n\n[${unifiedImages.length} image(s) omitted from history]`
+          } else {
+            const { images, omitted } = convertImagesToKiroFormat(unifiedImages)
+            uim.images = images
+            if (omitted > 0) {
+              uim.content += `\n\n[${omitted} image(s) omitted due to API limits]`
+            }
           }
         }
       } else {

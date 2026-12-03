@@ -15,6 +15,11 @@ interface TokenRefresherConfig {
 }
 
 export class TokenRefresher {
+  private refreshInFlight = new Map<
+    string,
+    Promise<{ account: ManagedAccount; shouldContinue: boolean }>
+  >()
+
   constructor(
     private config: TokenRefresherConfig,
     private accountManager: AccountManager,
@@ -31,6 +36,25 @@ export class TokenRefresher {
       return { account, shouldContinue: false }
     }
 
+    // Concurrent requests can see the same expired token. Refresh tokens
+    // rotate, so a second refresh would invalidate the first; share one.
+    const inFlight = this.refreshInFlight.get(account.id)
+    if (inFlight) return inFlight
+
+    const refresh = this.performRefresh(account, auth, showToast).finally(() => {
+      if (this.refreshInFlight.get(account.id) === refresh) {
+        this.refreshInFlight.delete(account.id)
+      }
+    })
+    this.refreshInFlight.set(account.id, refresh)
+    return refresh
+  }
+
+  private async performRefresh(
+    account: ManagedAccount,
+    auth: KiroAuthDetails,
+    showToast: ToastFunction
+  ): Promise<{ account: ManagedAccount; shouldContinue: boolean }> {
     try {
       const newAuth = await refreshAccessToken(auth)
       this.accountManager.updateFromAuth(account, newAuth)

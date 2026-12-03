@@ -27,6 +27,13 @@ npm: install it from source.
   without any model configuration.
 - **Kiro Effort Mapping**: Maps OpenCode thinking budgets to Kiro's native effort
   levels automatically, across the full `low`–`max` ladder.
+- **Automatic Prompt Caching**: Kiro caches repeated prompt prefixes on its own, so
+  later turns read the history instead of paying for it again. No configuration is
+  needed; the plugin already sends the full conversation each turn.
+- **Image History Control**: `history_image_turns` decides how many recent user turns
+  keep their images in replayed history, cutting input tokens on long visual sessions.
+- **Bounded Concurrency**: Parallel subagents are no longer forced through one global
+  queue; `max_concurrent_requests` sets how many Kiro requests may be in flight.
 - **Credit Quota Indicator**: A CLI plugin shows your Kiro credit usage under the
   prompt and on the home screen; a GUI plugin shows it in OpenCode Desktop.
   Both refresh as requests land.
@@ -181,6 +188,26 @@ reasoning through `reasoning.effort` / `reasoning.mode` instead of
 Use `~/.config/opencode/kiro.json` for plugin-wide behavior such as auth sync,
 account selection, retry limits, and `auto_effort_mapping`. A top-level `effort`
 setting is a global override for all supported models, not a per-model setting.
+
+## Prompt caching
+
+Kiro caches prompt prefixes automatically. It is keyed by content, not by the Kiro
+`conversationId`, and the explicit `cachePoint` markers in Kiro's request schema are
+not needed. A live probe against `kiro-cli` 2.20.1 confirmed this: a second request
+with the same prefix cost about 55% of the first both with and without `cachePoint`,
+and even when the conversation ID changed. Changing the prefix under the same
+conversation ID removed the discount.
+
+The plugin therefore needs no cache switch. It replays the whole conversation on every
+turn, which is exactly what Kiro's implicit cache matches against. Models Kiro lists
+with `supportsPromptCaching: false` — DeepSeek, GLM, MiniMax and Qwen in the live
+catalog — simply never hit that cache.
+
+Kiro's stream did not report cache token counts in the live probe: `metadataEvent` was
+empty, and only `contextUsagePercentage` and credit metering carried numbers. OpenCode
+therefore cannot show a cache read/write token split from this API; the saving appears
+in the credits Kiro debits. If a response does carry `tokenUsage` with cache fields,
+the plugin forwards them in the OpenAI-compatible usage.
 
 ## Credit quota indicator
 
@@ -337,7 +364,9 @@ Edit `~/.config/opencode/kiro.json`:
   "usage_sync_max_retries": 3,
   "usage_tracking_enabled": true,
   "auto_effort_mapping": true,
-  "enable_log_api_request": false
+  "enable_log_api_request": false,
+  "history_image_turns": 0,
+  "max_concurrent_requests": 2
 }
 ```
 
@@ -367,6 +396,13 @@ Edit `~/.config/opencode/kiro.json`:
 - `enable_log_api_request`: Enable detailed API request logging. Request logs
   include the resolved `additionalModelRequestFields`, so this is how you confirm
   which effort level actually went out on the wire.
+- `history_image_turns`: Number of recent user turns whose images stay in replayed
+  history (`0` keeps all, `1` keeps only the current turn, `2` the current and
+  previous turn, and so on). Older images become a text note. Keeping fewer images
+  lowers input tokens; the default preserves the previous behaviour.
+- `max_concurrent_requests`: Maximum Kiro requests in flight at once
+  (1-10, default: `2`). Set `1` for strict serialization, or raise it when several
+  subagents run in parallel.
 
 ## Storage
 

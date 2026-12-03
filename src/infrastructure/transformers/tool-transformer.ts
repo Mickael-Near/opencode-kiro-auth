@@ -361,6 +361,15 @@ export function convertToolsToCodeWhisperer(
     })
   }
 
+  // Kiro's prompt cache is content-prefix based, and the tool block sits ahead
+  // of history. MCP servers and parallel discovery can enumerate tools in a
+  // different order between requests, so emit a stable wire order.
+  converted.sort((a, b) => {
+    const left = a.toolSpecification.name
+    const right = b.toolSpecification.name
+    return left < right ? -1 : left > right ? 1 : 0
+  })
+
   return converted
 }
 

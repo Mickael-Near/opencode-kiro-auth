@@ -36,7 +36,8 @@ export class RequestHandler {
   private retryStrategy: RetryStrategy
   private reauthInFlight: Promise<boolean> | null = null
   private lastFailedReauthAt = 0
-  private static kiroRequestQueue: Promise<void> = Promise.resolve()
+  private activeRequests = 0
+  private requestWaiters: Array<() => void> = []
 
   constructor(
     private accountManager: AccountManager,
@@ -64,23 +65,27 @@ export class RequestHandler {
       return fetch(input, init)
     }
 
-    return this.enqueueKiroRequest(() => this.handleKiroRequest(url, init, showToast))
+    return this.withRequestSlot(() => this.handleKiroRequest(url, init, showToast))
   }
 
-  private async enqueueKiroRequest<T>(run: () => Promise<T>): Promise<T> {
-    const previous = RequestHandler.kiroRequestQueue
-    let release!: () => void
+  /**
+   * Bounds concurrent Kiro requests while still letting parallel subagents run.
+   * The slot is released once response headers arrive, before the stream body is
+   * consumed, so active streams do not block one another.
+   */
+  private async withRequestSlot<T>(run: () => Promise<T>): Promise<T> {
+    const limit = this.config.max_concurrent_requests ?? 1
 
-    RequestHandler.kiroRequestQueue = new Promise((resolve) => {
-      release = resolve
-    })
+    while (this.activeRequests >= limit) {
+      await new Promise<void>((resolve) => this.requestWaiters.push(resolve))
+    }
 
-    await previous.catch(() => {})
-
+    this.activeRequests += 1
     try {
       return await run()
     } finally {
-      release()
+      this.activeRequests -= 1
+      this.requestWaiters.shift()?.()
     }
   }
 
@@ -138,7 +143,14 @@ export class RequestHandler {
         continue
       }
 
-      const sdkPrep = this.prepareSdkRequest(init?.body, model, auth, thinking, showToast)
+      const sdkPrep = this.prepareSdkRequest(
+        init?.body,
+        model,
+        auth,
+        thinking,
+        showToast,
+        this.config.history_image_turns
+      )
 
       const apiTimestamp = this.config.enable_log_api_request ? logger.getTimestamp() : null
       if (apiTimestamp) {
@@ -264,12 +276,21 @@ export class RequestHandler {
     model: string,
     auth: KiroAuthDetails,
     thinking: ThinkingRequest,
-    showToast?: (message: string, variant: 'info' | 'warning' | 'success' | 'error') => void
+    showToast?: (message: string, variant: 'info' | 'warning' | 'success' | 'error') => void,
+    historyImageTurns = 0
   ): SdkPreparedRequest {
-    return transformToSdkRequest(body, model, auth, thinking, showToast, {
-      effort: this.config.effort,
-      autoEffortMapping: this.config.auto_effort_mapping
-    })
+    return transformToSdkRequest(
+      body,
+      model,
+      auth,
+      thinking,
+      showToast,
+      {
+        effort: this.config.effort,
+        autoEffortMapping: this.config.auto_effort_mapping
+      },
+      historyImageTurns
+    )
   }
 
   private handleSuccessfulRequest(acc: ManagedAccount): void {

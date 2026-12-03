@@ -14,6 +14,16 @@ interface PendingToolCall {
   input: string
 }
 
+/** Subset of Kiro's `TokenUsage` that drives OpenAI's usage report. */
+interface KiroTokenUsage {
+  uncachedInputTokens?: number
+  outputTokens?: number
+  totalTokens?: number
+  cacheReadInputTokens?: number
+  cacheWriteInputTokens?: number
+  contextUsagePercentage?: number
+}
+
 /**
  * OpenAI-compatible error chunk. `@ai-sdk/openai-compatible` accepts this shape
  * on the SSE stream and turns it into a provider error event carrying `message`,
@@ -23,6 +33,10 @@ interface PendingToolCall {
  */
 function errorChunk(message: string, code = 'kiro_stream_error'): any {
   return { error: { message, type: code, code } }
+}
+
+function countTokens(value: number | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
 export async function* transformSdkStream(
@@ -54,7 +68,12 @@ export async function* transformSdkStream(
   let textOnlyContent = ''
   let outputTokens = 0
   let inputTokens = 0
+  let cacheReadInputTokens = 0
+  let cacheWriteInputTokens = 0
   let contextUsagePercentage: number | null = null
+  // Kiro reports exact counts in the terminal metadata event when available.
+  // They include the cache split, which the character estimate cannot see.
+  let tokenUsage: KiroTokenUsage | null = null
   const toolCallFragments = new Map<string, PendingToolCall>()
   const toolCallOrder: string[] = []
 
@@ -206,6 +225,9 @@ export async function* transformSdkStream(
         )
         return
       } else if (event.metadataEvent) {
+        if (event.metadataEvent.tokenUsage) {
+          tokenUsage = event.metadataEvent.tokenUsage
+        }
         if (event.metadataEvent.contextUsagePercentage) {
           contextUsagePercentage = event.metadataEvent.contextUsagePercentage
         }
@@ -341,7 +363,27 @@ export async function* transformSdkStream(
 
     outputTokens = estimateTokens(textOnlyContent)
 
-    if (contextUsagePercentage !== null && contextUsagePercentage > 0) {
+    if (tokenUsage) {
+      cacheReadInputTokens = countTokens(tokenUsage.cacheReadInputTokens) ?? 0
+      cacheWriteInputTokens = countTokens(tokenUsage.cacheWriteInputTokens) ?? 0
+
+      const reportedOutput = countTokens(tokenUsage.outputTokens)
+      if (reportedOutput !== null) outputTokens = reportedOutput
+
+      const uncachedInputTokens = countTokens(tokenUsage.uncachedInputTokens)
+      const totalInputTokens = countTokens(tokenUsage.totalTokens)
+      if (uncachedInputTokens !== null) {
+        // Prompt tokens are the whole input, cached and newly written included.
+        inputTokens = uncachedInputTokens + cacheReadInputTokens + cacheWriteInputTokens
+      } else if (totalInputTokens !== null) {
+        inputTokens = totalInputTokens
+      }
+
+      const reportedPercentage = countTokens(tokenUsage.contextUsagePercentage)
+      if (reportedPercentage !== null) contextUsagePercentage = reportedPercentage
+    }
+
+    if (inputTokens === 0 && contextUsagePercentage !== null && contextUsagePercentage > 0) {
       const contextWindow = getContextWindowSize(model)
       const totalTokens = Math.round((contextWindow * contextUsagePercentage) / 100)
       inputTokens = Math.max(0, totalTokens - outputTokens)
@@ -355,8 +397,8 @@ export async function* transformSdkStream(
           usage: {
             input_tokens: inputTokens,
             output_tokens: outputTokens,
-            cache_creation_input_tokens: 0,
-            cache_read_input_tokens: 0
+            cache_creation_input_tokens: cacheWriteInputTokens,
+            cache_read_input_tokens: cacheReadInputTokens
           }
         },
         conversationId,
