@@ -234,7 +234,8 @@ export default Plugin.define({
     // keep the last figures on Home, where no session is routed.
     createKeyed(
       () => {
-        const session = ctx.sessions.current()
+        const session =
+          ctx.sessions.current() ?? ctx.sessions.list?.().find((entry) => entry.location)
         return session?.location && { client: session.server.client, location: session.location }
       },
       ({ client, location }) => {
