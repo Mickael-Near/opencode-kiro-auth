@@ -120,6 +120,12 @@ export class KiroDatabase {
     })
   }
 
+  async clearAccount(): Promise<void> {
+    await withDatabaseLock(this.path, async () => {
+      this.db.prepare('DELETE FROM accounts').run()
+    })
+  }
+
   /**
    * Keep one row when the database was written by an older multi-account build.
    * Healthy, recently used rows win; test rows are discarded.

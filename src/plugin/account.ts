@@ -93,6 +93,11 @@ export class AccountManager {
     this.persist(account, 'setAccount')
   }
 
+  /** Drop the in-memory account after the database row was removed. */
+  clearAccount(): void {
+    this.account = null
+  }
+
   async updateUsage(meta: {
     usedCount: number
     limitCount: number

@@ -63,13 +63,17 @@ export class TokenRefresher {
 
   async forceRefresh(account: ManagedAccount, auth: KiroAuthDetails): Promise<void> {
     if (this.config.auto_sync_kiro_cli) {
-      this.accountManager.forgetAccounts(await this.syncFromKiroCli())
+      await this.syncFromKiroCli()
     }
 
     this.repository.invalidateCache()
     const synced = await this.repository.load()
+    if (!synced) {
+      this.accountManager.clearAccount()
+      return
+    }
 
-    if (synced && synced.accessToken !== account.accessToken) {
+    if (synced.accessToken !== account.accessToken) {
       this.accountManager.setAccount(synced)
       logger.debug('Force refresh: recovered newer token from CLI sync')
       return
@@ -98,11 +102,15 @@ export class TokenRefresher {
       message: error instanceof Error ? error.message : String(error)
     })
     if (this.config.auto_sync_kiro_cli) {
-      this.accountManager.forgetAccounts(await this.syncFromKiroCli())
+      await this.syncFromKiroCli()
     }
 
     this.repository.invalidateCache()
     const stillAcc = await this.repository.load()
+    if (!stillAcc) {
+      this.accountManager.clearAccount()
+      return { account, shouldContinue: true }
+    }
 
     if (
       stillAcc &&

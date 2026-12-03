@@ -56,9 +56,9 @@ function chooseCandidate(
   return candidates.toSorted((a, b) => b.expiresAt - a.expiresAt)[0]!
 }
 
-export async function syncFromKiroCli(): Promise<void> {
+export async function syncFromKiroCli(): Promise<string[]> {
   const dbPath = getCliDbPath()
-  if (!existsSync(dbPath)) return
+  if (!existsSync(dbPath)) return []
   try {
     const cliDb = new Database(dbPath, { readonly: true })
     cliDb.pragma('busy_timeout = 5000')
@@ -82,13 +82,18 @@ export async function syncFromKiroCli(): Promise<void> {
     const regCreds = deviceReg ? findClientCredsRecursive(deviceReg) : {}
 
     const candidates: CliCandidate[] = []
+    const cliAuthMethods = new Set<KiroAuthMethod>()
     for (const row of rows) {
       if (!row.key.includes(':token')) continue
+      const isIdc = row.key.includes('odic')
+      const authMethod: KiroAuthMethod = isIdc ? 'idc' : 'desktop'
+      // Record the method before parsing: a malformed token still proves the
+      // login exists and must not cause its account to be forgotten.
+      cliAuthMethods.add(authMethod)
+
       const data = safeJsonParse(row.value)
       if (!data) continue
 
-      const isIdc = row.key.includes('odic')
-      const authMethod: KiroAuthMethod = isIdc ? 'idc' : 'desktop'
       let profileArn: string | undefined = data.profile_arn || data.profileArn
       if (!profileArn && isIdc) profileArn = activeProfileArn || readActiveProfileArnFromKiroCli()
       // serviceRegion wins over data.region: kiro-cli stores data.region as the
@@ -126,8 +131,9 @@ export async function syncFromKiroCli(): Promise<void> {
     }
 
     if (candidates.length === 0) {
+      const removed = await removeLoggedOutAccount(cliAuthMethods)
       cliDb.close()
-      return
+      return removed
     }
 
     const current = kiroDb.getAccount()
@@ -186,7 +192,7 @@ export async function syncFromKiroCli(): Promise<void> {
       current.expiresAt > Date.now()
     ) {
       cliDb.close()
-      return
+      return []
     }
 
     await kiroDb.upsertAccount({
@@ -211,10 +217,33 @@ export async function syncFromKiroCli(): Promise<void> {
       lastSync: Date.now()
     })
 
+    const removed = await removeLoggedOutAccount(cliAuthMethods)
     cliDb.close()
+    return removed
   } catch (e) {
     logger.error('Sync failed', e)
+    return []
   }
+}
+
+/**
+ * A CLI-imported account whose sign-in method Kiro CLI no longer holds is stale.
+ * Accounts added through `/connect` carry lastSync 0 and are left alone.
+ */
+async function removeLoggedOutAccount(
+  cliAuthMethods: ReadonlySet<KiroAuthMethod>
+): Promise<string[]> {
+  const stored = kiroDb.getAccount()
+  if (!stored || (stored.lastSync || 0) <= 0 || cliAuthMethods.has(stored.authMethod)) {
+    return []
+  }
+
+  await kiroDb.clearAccount()
+  logger.log('Kiro CLI sync: removed account signed out of Kiro CLI', {
+    email: stored.email,
+    authMethod: stored.authMethod
+  })
+  return [stored.id]
 }
 
 export async function writeToKiroCli(acc: any) {

@@ -58,7 +58,7 @@ describe('TokenRefresher', () => {
         auto_sync_kiro_cli: false
       },
       { updateFromAuth } as any,
-      async () => {},
+      async () => [],
       { save } as any
     )
 

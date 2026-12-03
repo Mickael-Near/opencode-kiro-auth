@@ -281,6 +281,7 @@ export class RequestHandler {
       this.repository.invalidateCache()
       const loaded = await this.repository.load()
       if (loaded) this.accountManager.setAccount(loaded)
+      else this.accountManager.clearAccount()
     } catch (e) {
       logger.warn('Kiro CLI sync failed while looking for an account', {
         error: e instanceof Error ? e.message : String(e)
@@ -429,6 +430,7 @@ export class RequestHandler {
       this.repository.invalidateCache()
       const account = await this.repository.load()
       if (account) this.accountManager.setAccount(account)
+      else this.accountManager.clearAccount()
 
       if (!account) {
         logger.warn('Re-auth completed but no usable Kiro account was found')
