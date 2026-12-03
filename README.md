@@ -421,6 +421,8 @@ Edit `~/.config/opencode/kiro.json`:
   history (`0` keeps all, `1` keeps only the current turn, and so on). Older PDFs
   become a text note. PDFs are large, so `1` is the cheapest setting for long
   document sessions.
+- Both history windows can also be edited in OpenCode Desktop under
+  **Settings → Kiro**, without editing the JSON file.
 - `max_concurrent_requests`: Maximum Kiro requests in flight at once
   (1-10, default: `2`). Set `1` for strict serialization, or raise it when several
   subagents run in parallel.
