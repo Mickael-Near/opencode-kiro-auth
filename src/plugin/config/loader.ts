@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import * as logger from '../logger'
@@ -32,6 +32,62 @@ function ensureUserConfigTemplate(): void {
 
 export function getProjectConfigPath(directory: string): string {
   return join(directory, '.opencode', 'kiro.json')
+}
+
+type HistoryTurnsKey = 'history_image_turns' | 'history_document_turns'
+type HistoryTurnsUpdate = Partial<Pick<KiroConfig, HistoryTurnsKey>>
+type HistoryTurns = Pick<KiroConfig, HistoryTurnsKey>
+
+function normalizeTurns(key: HistoryTurnsKey, value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 100) {
+    throw new Error(`${key} must be an integer between 0 and 100`)
+  }
+  return value
+}
+
+/**
+ * Persist the history windows to the global user config. Unknown keys are kept
+ * so a config written by an older or newer plugin build survives the edit.
+ */
+export function saveUserConfig(update: HistoryTurnsUpdate): HistoryTurns {
+  const path = getUserConfigPath()
+  mkdirSync(dirname(path), { recursive: true })
+
+  let raw: Record<string, unknown> = { ...DEFAULT_CONFIG }
+  if (existsSync(path)) {
+    const parsed = JSON.parse(readFileSync(path, 'utf-8'))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(`Config file ${path} must contain a JSON object`)
+    }
+    raw = parsed as Record<string, unknown>
+  }
+
+  if (update.history_image_turns !== undefined) {
+    raw.history_image_turns = update.history_image_turns
+  }
+  if (update.history_document_turns !== undefined) {
+    raw.history_document_turns = update.history_document_turns
+  }
+
+  const saved: HistoryTurns = {
+    history_image_turns: normalizeTurns(
+      'history_image_turns',
+      raw.history_image_turns ?? DEFAULT_CONFIG.history_image_turns
+    ),
+    history_document_turns: normalizeTurns(
+      'history_document_turns',
+      raw.history_document_turns ?? DEFAULT_CONFIG.history_document_turns
+    )
+  }
+  raw.history_image_turns = saved.history_image_turns
+  raw.history_document_turns = saved.history_document_turns
+
+  // Rename keeps the config valid even if the process dies mid-write.
+  const temporary = `${path}.tmp`
+  writeFileSync(temporary, `${JSON.stringify(raw, null, 2)}\n`, 'utf-8')
+  renameSync(temporary, path)
+
+  return saved
 }
 
 function loadConfigFile(path: string): Partial<KiroConfig> | null {

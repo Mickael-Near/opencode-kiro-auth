@@ -5,7 +5,8 @@ import { AuthHandler } from './core/auth/auth-handler.js'
 import { RequestHandler } from './core/request/request-handler.js'
 import { AccountRepository } from './infrastructure/database/account-repository.js'
 import { AccountManager } from './plugin/account.js'
-import { loadConfig } from './plugin/config/index.js'
+import { configRpc, configSnapshot } from './plugin/config-rpc.js'
+import { loadConfig, saveUserConfig } from './plugin/config/index.js'
 import * as logger from './plugin/logger.js'
 import { loadCatalog } from './plugin/model-catalog.js'
 import { buildModelRegistry } from './plugin/model-registry.js'
@@ -176,6 +177,22 @@ export const createKiroPlugin = (id: string): Plugin.Plugin => ({
       get: async () => {
         accountManager.reloadUsage()
         return usageSnapshot(accountManager.getAccount())
+      }
+    })
+
+    // The desktop settings page edits the two history windows. Writing them to
+    // kiro.json is not enough: the live RequestHandler reads this same config
+    // object, so update it in place for the next request.
+    await ctx.rpc.register(configRpc, {
+      get: async () => configSnapshot(config),
+      set: async (update) => {
+        const saved = saveUserConfig({
+          history_image_turns: update.historyImageTurns,
+          history_document_turns: update.historyDocumentTurns
+        })
+        config.history_image_turns = saved.history_image_turns
+        config.history_document_turns = saved.history_document_turns
+        return configSnapshot(config)
       }
     })
 

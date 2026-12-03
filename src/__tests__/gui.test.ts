@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from 'bun:test'
+import type { ConfigSnapshot } from '../plugin/config-rpc.js'
 import type { UsageSnapshot } from '../plugin/usage-rpc.js'
 
 // src/gui.tsx is compiled by vite-plugin-solid for the desktop app. Bun only
@@ -10,6 +11,7 @@ const { createRoot } = await import('solid-js')
 
 const SNAPSHOT: UsageSnapshot = { used: 1691.37, limit: 2000, pct: 85, connected: true }
 const WARNING_SNAPSHOT: UsageSnapshot = { used: 1900, limit: 2000, pct: 95, connected: true }
+const CONFIG: ConfigSnapshot = { historyImageTurns: 0, historyDocumentTurns: 0 }
 
 const SESSION_LOCATION = { directory: '/workspace' }
 
@@ -35,17 +37,23 @@ function makeContext(
     location: SESSION_LOCATION,
     server: {
       client: {
-        rpc: () => ({
-          get,
-          events: {
-            on: (_name: string, listener: (event: { data: UsageSnapshot }) => void) => {
-              handler = listener
-              return () => {
-                handler = undefined
+        rpc: (definition: { id?: string }) =>
+          definition?.id === 'kiro.config'
+            ? {
+                get: async () => CONFIG,
+                set: async (input: Partial<ConfigSnapshot>) => ({ ...CONFIG, ...input })
               }
-            }
-          }
-        })
+            : {
+                get,
+                events: {
+                  on: (_name: string, listener: (event: { data: UsageSnapshot }) => void) => {
+                    handler = listener
+                    return () => {
+                      handler = undefined
+                    }
+                  }
+                }
+              }
       }
     }
   }
@@ -99,6 +107,15 @@ describe('kiro GUI plugin', () => {
       'slot',
       'titlebar-item'
     ])
+  })
+
+  test('indexes the image and PDF history settings in search', async () => {
+    const { items } = await setup({ composer: true, titlebar: false, bottom: false })
+    const entries = items.get('settings-page').entries as Array<{ id: string }>
+
+    expect(entries.map((entry) => entry.id)).toEqual(
+      expect.arrayContaining(['history-image-turns', 'history-document-turns'])
+    )
   })
 
   test("asks the routed session's server for the quota at its location", async () => {
