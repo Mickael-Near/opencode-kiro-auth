@@ -166,7 +166,8 @@ export class RequestHandler {
           profileArn: sdkPrep.profileArn
         })
 
-        const sdkResponse = await client.send(command)
+        const streamAbort = new AbortController()
+        const sdkResponse = await client.send(command, { abortSignal: streamAbort.signal })
 
         if (apiTimestamp) {
           this.logSdkResponse(sdkPrep, apiTimestamp)
@@ -179,7 +180,11 @@ export class RequestHandler {
           sdkResponse,
           model,
           sdkPrep.conversationId,
-          sdkPrep.toolNameMap
+          sdkPrep.toolNameMap,
+          {
+            idleTimeoutMs: this.config.stream_idle_timeout_ms,
+            onStall: () => streamAbort.abort()
+          }
         )
       } catch (e: any) {
         const httpStatus = e?.$metadata?.httpStatusCode

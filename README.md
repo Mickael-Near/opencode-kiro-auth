@@ -39,6 +39,9 @@ npm: install it from source.
   controls how many recent turns keep their PDFs in replay.
 - **Bounded Concurrency**: Parallel subagents are no longer forced through one global
   queue; `max_concurrent_requests` sets how many Kiro requests may be in flight.
+- **Stream Watchdog**: Aborts a Kiro stream that goes silent and reports a clear
+  error instead of leaving OpenCode waiting, and detects empty responses and
+  truncated tool calls.
 - **Credit Quota Indicator**: A CLI plugin shows your Kiro credit usage under the
   prompt and on the home screen; a GUI plugin shows it in OpenCode Desktop.
   Both refresh as requests land.
@@ -371,6 +374,7 @@ Edit `~/.config/opencode/kiro.json`:
   "rate_limit_max_retries": 3,
   "max_request_iterations": 20,
   "request_timeout_ms": 120000,
+  "stream_idle_timeout_ms": 120000,
   "token_expiry_buffer_ms": 120000,
   "usage_sync_max_retries": 3,
   "usage_tracking_enabled": true,
@@ -396,6 +400,9 @@ Edit `~/.config/opencode/kiro.json`:
 - `rate_limit_max_retries`: Maximum retry attempts for rate limits (0-10).
 - `max_request_iterations`: Maximum loop iterations to prevent hangs (10-1000).
 - `request_timeout_ms`: Request timeout in milliseconds (60000-600000ms).
+- `stream_idle_timeout_ms`: Abort a Kiro stream that goes this long without an
+  event (10000-600000ms, default: `120000`). A cut upstream connection otherwise
+  leaves OpenCode waiting indefinitely.
 - `token_expiry_buffer_ms`: Token refresh buffer time (30000-300000ms).
 - `usage_sync_max_retries`: Retry attempts for usage sync (0-5).
 - `auth_server_port_start`: Legacy/ignored (no local auth server).

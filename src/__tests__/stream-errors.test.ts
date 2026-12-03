@@ -112,6 +112,82 @@ describe('sdk stream error reporting', () => {
     expect(error).toBeNull()
   })
 
+  test('reports an empty response instead of storing a contentless turn', async () => {
+    const { finish, error } = await collect([])
+
+    expect(finish).toBeNull()
+    expect(error?.message).toContain('empty response')
+    expect(error?.code).toBe('kiro_empty_response')
+  })
+
+  test('reports a tool call that ended without a name', async () => {
+    const { finish, error } = await collect([
+      { toolUseEvent: { toolUseId: 'tool-use-1', input: '{}' } }
+    ])
+
+    expect(finish).toBeNull()
+    expect(error?.message).toContain('tool call was complete')
+    expect(error?.code).toBe('kiro_incomplete_tool_use')
+  })
+
+  test('reports a tool call whose arguments were cut off', async () => {
+    const { finish, error } = await collect([
+      { toolUseEvent: { toolUseId: 'tool-use-1', name: 'read_file', input: '{"path":' } }
+    ])
+
+    expect(finish).toBeNull()
+    expect(error?.message).toContain('not valid JSON')
+    expect(error?.code).toBe('kiro_incomplete_tool_use')
+  })
+
+  test('reports a tool-use delta without an ID', async () => {
+    const { error } = await collect([
+      { toolUseEvent: { name: 'read_file', input: '{"path":"a"}' } }
+    ])
+
+    expect(error?.code).toBe('kiro_incomplete_tool_use')
+  })
+
+  test('accepts a tool call with no arguments', async () => {
+    const { finish, error } = await collect([
+      { toolUseEvent: { toolUseId: 'tool-use-1', name: 'refresh', input: '' } }
+    ])
+
+    expect(error).toBeNull()
+    expect(finish).toBe('tool_calls')
+  })
+
+  test('aborts a stream that goes silent', async () => {
+    let stalled = false
+    const chunks: any[] = []
+    const hangingStream = {
+      generateAssistantResponseResponse: (async function* () {
+        yield { assistantResponseEvent: { content: 'partial' } }
+        await new Promise(() => {})
+      })()
+    }
+
+    for await (const chunk of transformSdkStream(
+      hangingStream,
+      MODEL,
+      'conversation-1',
+      undefined,
+      {
+        idleTimeoutMs: 20,
+        onStall: () => {
+          stalled = true
+        }
+      }
+    )) {
+      chunks.push(chunk)
+    }
+
+    const error = chunks.find((chunk) => chunk.error)?.error
+    expect(stalled).toBe(true)
+    expect(error?.message).toContain('stalled')
+    expect(error?.code).toBe('kiro_stream_stalled')
+  })
+
   // Locks the error chunk shape to what the SDK actually parses: the plugin's
   // own chunks are fed through @ai-sdk/openai-compatible and must come out as a
   // provider error part carrying the message, which OpenCode then records.

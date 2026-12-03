@@ -120,6 +120,11 @@ function applyEnvOverrides(config: KiroConfig): KiroConfig {
 
     request_timeout_ms: parseNumberEnv(env.KIRO_REQUEST_TIMEOUT_MS, config.request_timeout_ms),
 
+    stream_idle_timeout_ms: parseNumberEnv(
+      env.KIRO_STREAM_IDLE_TIMEOUT_MS,
+      config.stream_idle_timeout_ms
+    ),
+
     token_expiry_buffer_ms: parseNumberEnv(
       env.KIRO_TOKEN_EXPIRY_BUFFER_MS,
       config.token_expiry_buffer_ms

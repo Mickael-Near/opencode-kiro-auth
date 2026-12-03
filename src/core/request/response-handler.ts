@@ -1,4 +1,7 @@
-import { transformSdkStream } from '../../plugin/streaming/sdk-stream-transformer.js'
+import {
+  transformSdkStream,
+  type StreamTransformOptions
+} from '../../plugin/streaming/sdk-stream-transformer.js'
 import type { ToolNameMap } from '../../plugin/types.js'
 
 export class ResponseHandler {
@@ -11,9 +14,10 @@ export class ResponseHandler {
     sdkResponse: any,
     model: string,
     conversationId: string,
-    toolNameMap?: ToolNameMap
+    toolNameMap?: ToolNameMap,
+    options?: StreamTransformOptions
   ): Promise<Response> {
-    const stream = transformSdkStream(sdkResponse, model, conversationId, toolNameMap)
+    const stream = transformSdkStream(sdkResponse, model, conversationId, toolNameMap, options)
     return new Response(
       new ReadableStream({
         async start(controller) {

@@ -71,6 +71,13 @@ export const KiroConfigSchema = z.object({
 
   request_timeout_ms: z.number().min(30000).max(600000).default(120000),
 
+  /**
+   * How long a Kiro stream may go without a single event before the plugin
+   * aborts it. A cut upstream connection otherwise leaves OpenCode waiting
+   * forever because the SDK treats a severed stream as a clean end.
+   */
+  stream_idle_timeout_ms: z.number().int().min(10000).max(600000).default(120000),
+
   token_expiry_buffer_ms: z.number().min(30000).max(300000).default(300000),
 
   usage_sync_max_retries: z.number().min(0).max(5).default(3),
@@ -137,6 +144,7 @@ export const DEFAULT_CONFIG: KiroConfig = {
   rate_limit_max_retries: 3,
   max_request_iterations: 20,
   request_timeout_ms: 120000,
+  stream_idle_timeout_ms: 120000,
   token_expiry_buffer_ms: 300000,
   usage_sync_max_retries: 3,
   auth_server_port_start: 19847,

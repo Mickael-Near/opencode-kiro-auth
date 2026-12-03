@@ -14,6 +14,76 @@ interface PendingToolCall {
   input: string
 }
 
+export interface StreamTransformOptions {
+  /** Abort the upstream request after this many milliseconds without an event. */
+  idleTimeoutMs?: number
+  /** Called when the idle timeout fires, so the caller can abort the SDK request. */
+  onStall?: () => void
+}
+
+const STREAM_STALLED = Symbol('kiro-stream-stalled')
+
+type TimedNext = { kind: 'event'; result: IteratorResult<any> } | { kind: 'timeout' }
+
+async function nextEventOrTimeout(
+  iterator: AsyncIterator<any>,
+  timeoutMs: number | undefined
+): Promise<TimedNext> {
+  if (!timeoutMs || timeoutMs <= 0) {
+    return { kind: 'event', result: await iterator.next() }
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<TimedNext>((resolve) => {
+    timer = setTimeout(() => resolve({ kind: 'timeout' }), timeoutMs)
+  })
+
+  try {
+    return await Promise.race([
+      iterator.next().then((result) => ({ kind: 'event' as const, result })),
+      timeout
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/**
+ * Yield the upstream events, but turn a silent stream into one sentinel event
+ * instead of waiting forever. The caller aborts the SDK request when it sees it.
+ */
+async function* iterateWithIdleTimeout(
+  eventStream: AsyncIterable<any>,
+  timeoutMs: number | undefined,
+  onStall?: () => void
+): AsyncGenerator<any> {
+  const iterator = eventStream[Symbol.asyncIterator]()
+
+  while (true) {
+    const next = await nextEventOrTimeout(iterator, timeoutMs)
+    if (next.kind === 'timeout') {
+      onStall?.()
+      void iterator.return?.().catch(() => {})
+      yield STREAM_STALLED
+      return
+    }
+    if (next.result.done) return
+    yield next.result.value
+  }
+}
+
+/** Tool arguments are JSON; an empty payload means a tool with no arguments. */
+function normalizeToolInput(input: string): string | null {
+  const trimmed = input.trim()
+  if (!trimmed) return '{}'
+
+  try {
+    return JSON.stringify(JSON.parse(trimmed))
+  } catch {
+    return null
+  }
+}
+
 /** Subset of Kiro's `TokenUsage` that drives OpenAI's usage report. */
 interface KiroTokenUsage {
   uncachedInputTokens?: number
@@ -43,7 +113,8 @@ export async function* transformSdkStream(
   sdkResponse: any,
   model: string,
   conversationId: string,
-  toolNameMap?: ToolNameMap
+  toolNameMap?: ToolNameMap,
+  options: StreamTransformOptions = {}
 ): AsyncGenerator<any> {
   const thinkingRequested = true
   const startedAt = Date.now()
@@ -64,6 +135,10 @@ export async function* transformSdkStream(
   // carry reasoning inline in the assistant text.
   let sawNativeReasoning = false
 
+  // A tool-use delta without a usable ID cannot be replayed, and usually means
+  // the stream was cut before the tool block was complete.
+  let sawMalformedToolUse = false
+
   let totalContent = ''
   let textOnlyContent = ''
   let outputTokens = 0
@@ -83,7 +158,20 @@ export async function* transformSdkStream(
   }
 
   try {
-    for await (const event of eventStream) {
+    for await (const event of iterateWithIdleTimeout(
+      eventStream,
+      options.idleTimeoutMs,
+      options.onStall
+    )) {
+      if (event === STREAM_STALLED) {
+        const seconds = Math.round((options.idleTimeoutMs ?? 0) / 1000)
+        yield errorChunk(
+          `Kiro stream stalled for ${seconds}s without data; the upstream response was cut off. Retry, or lower the effort level if this repeats.`,
+          'kiro_stream_stalled'
+        )
+        return
+      }
+
       if (event.reasoningContentEvent) {
         // Native reasoning stream. redactedContent is encrypted by the provider
         // and has no readable form, so only text is surfaced.
@@ -210,6 +298,8 @@ export async function* transformSdkStream(
             accumulated.input +=
               typeof tc.input === 'string' ? tc.input : (JSON.stringify(tc.input) ?? '')
           }
+        } else if (tc.name || tc.input !== undefined) {
+          sawMalformedToolUse = true
         }
       } else if (event.error) {
         // In-band service errors (InternalServerException, throttling, model
@@ -283,6 +373,44 @@ export async function* transformSdkStream(
       }
     }
 
+    // A tool call without a name or with truncated arguments cannot be replayed.
+    // Kiro CLI reports this instead of handing a broken tool call to the agent.
+    const fragments = [...toolCallFragments.values()]
+    if (sawMalformedToolUse || fragments.some((fragment) => !fragment.name)) {
+      yield errorChunk(
+        'Kiro stream ended before the tool call was complete. Retry, or split the work into smaller steps.',
+        'kiro_incomplete_tool_use'
+      )
+      return
+    }
+
+    const normalizedInputs: string[] = []
+    for (const toolCall of toolCalls) {
+      const normalized = normalizeToolInput(toolCall.input)
+      if (normalized === null) {
+        yield errorChunk(
+          'Kiro stream ended with an incomplete tool call: its arguments are not valid JSON. Retry, or split the work into smaller steps.',
+          'kiro_incomplete_tool_use'
+        )
+        return
+      }
+      normalizedInputs.push(normalized)
+    }
+
+    // A stream that ends without text, reasoning, or a tool call is not an
+    // answer. Reporting end_turn here stores a silent, contentless turn.
+    if (
+      streamState.thinkingBlockIndex === null &&
+      streamState.textBlockIndex === null &&
+      toolCalls.length === 0
+    ) {
+      yield errorChunk(
+        'Kiro returned an empty response (no text, reasoning, or tool call). Retry.',
+        'kiro_empty_response'
+      )
+      return
+    }
+
     // A stream that ends after reasoning with no text and no tool call is a
     // truncated response, not an answer. Observed with long Opus 5.5 reasoning:
     // the upstream stream is cut (the event-stream reader treats a severed
@@ -326,13 +454,7 @@ export async function* transformSdkStream(
           if (_c !== null) yield _c
         }
 
-        let inputJson: string
-        try {
-          const parsed = JSON.parse(tc.input)
-          inputJson = JSON.stringify(parsed)
-        } catch (e) {
-          inputJson = tc.input
-        }
+        const inputJson = normalizedInputs[i]!
 
         {
           const _c = convertToOpenAI(
