@@ -113,8 +113,6 @@ const ROW_STYLE = {
   'border-top': '1px solid color-mix(in srgb, currentColor 8%, transparent)'
 } as const
 
-const INPUT_WRAP_STYLE = { display: 'flex', 'align-items': 'center', gap: '8px' } as const
-const INPUT_WIDTH_STYLE = { width: '84px', flex: '0 0 auto' } as const
 const SAVE_BAR_STYLE = {
   display: 'flex',
   'align-items': 'center',
@@ -151,20 +149,19 @@ export default Plugin.define({
       'quota.resetsIn': 'Resets in {{days}} days',
       'quota.resetsToday': 'Resets today',
       'quota.resetsTomorrow': 'Resets tomorrow',
-      'history.title': 'History replay',
+      'history.title': 'Conversation history',
       'history.description':
-        'How many recent turns keep their attachments. Lower values save credits.',
-      'history.image': 'Image turns',
-      'history.image.description': 'Older images are replaced by a short note.',
-      'history.document': 'PDF turns',
-      'history.document.description': 'Older PDFs are replaced by a short note.',
-      'history.turns': 'turns',
-      'history.help':
-        '0 keeps every turn. 1 keeps the current turn. 2 keeps the current and previous turn.',
+        'Choose how many recent turns are sent back to Kiro. Fewer turns save credits.',
+      'history.image': 'Images in history',
+      'history.image.description': 'Images from older turns are replaced by a short note.',
+      'history.document': 'PDFs in history',
+      'history.document.description': 'PDFs from older turns are replaced by a short note.',
+      'history.turnsAll': 'All turns',
+      'history.turnsOne': 'Current turn only',
+      'history.turnsMany': 'Last {{count}} turns',
       'history.save': 'Save changes',
       'history.saved': 'Saved',
       'history.reset': 'Reset to defaults',
-      'history.invalid': 'Enter a whole number between 0 and 100.',
       'history.unavailable': 'Open a Kiro session to edit these settings.',
       'placement.title': 'Quota indicator',
       'placement.description': 'Where OpenCode shows your Kiro credit usage.',
@@ -189,20 +186,21 @@ export default Plugin.define({
       'quota.resetsIn': 'Réinitialisation dans {{days}} jours',
       'quota.resetsToday': "Réinitialisation aujourd'hui",
       'quota.resetsTomorrow': 'Réinitialisation demain',
-      'history.title': 'Historique rejoué',
+      'history.title': 'Historique de conversation',
       'history.description':
-        'Nombre de tours récents qui gardent leurs pièces jointes. Des valeurs basses économisent des crédits.',
-      'history.image': 'Tours avec images',
-      'history.image.description': 'Les images des anciens tours sont remplacées par une note.',
-      'history.document': 'Tours avec PDF',
-      'history.document.description': 'Les PDF des anciens tours sont remplacés par une note.',
-      'history.turns': 'tours',
-      'history.help':
-        '0 garde tous les tours. 1 garde le tour courant. 2 garde le tour courant et le précédent.',
+        'Choisis combien de tours récents sont renvoyés à Kiro. Moins de tours économisent des crédits.',
+      'history.image': 'Images dans l’historique',
+      'history.image.description':
+        'Les images des tours plus anciens sont remplacées par une note.',
+      'history.document': 'PDF dans l’historique',
+      'history.document.description':
+        'Les PDF des tours plus anciens sont remplacés par une note.',
+      'history.turnsAll': 'Tous les tours',
+      'history.turnsOne': 'Tour en cours uniquement',
+      'history.turnsMany': '{{count}} derniers tours',
       'history.save': 'Enregistrer',
       'history.saved': 'Enregistré',
       'history.reset': 'Réinitialiser',
-      'history.invalid': 'Entre un nombre entier entre 0 et 100.',
       'history.unavailable': 'Ouvre une session Kiro pour modifier ces réglages.',
       'placement.title': 'Indicateur de quota',
       'placement.description': 'Où OpenCode affiche ta consommation de crédits Kiro.',
@@ -296,10 +294,25 @@ export default Plugin.define({
       return Number.isInteger(parsed) && parsed >= 0 && parsed <= 100 ? parsed : null
     }
 
-    const historyValid = (): boolean =>
-      parseTurns(imageTurns()) !== null && parseTurns(documentTurns()) !== null
     const historyDirty = (): boolean =>
       imageTurns() !== savedImageTurns() || documentTurns() !== savedDocumentTurns()
+
+    const TURN_PRESETS = [0, 1, 2, 3, 5, 10]
+
+    const turnLabel = (value: number): string => {
+      if (value === 0) return ctx.t('history.turnsAll')
+      if (value === 1) return ctx.t('history.turnsOne')
+      return ctx.t('history.turnsMany', { count: value })
+    }
+
+    const turnItems = (current: number | null, onSelect: (value: number) => void) => {
+      const value = current ?? 0
+      const values = [...TURN_PRESETS]
+      if (!values.includes(value)) values.push(value)
+      return values
+        .sort((a, b) => a - b)
+        .map((option) => ({ label: turnLabel(option), onSelect: () => onSelect(option) }))
+    }
 
     const updateImageTurns = (value: string): void => {
       setImageTurns(value)
@@ -327,12 +340,8 @@ export default Plugin.define({
         return
       }
 
-      const image = parseTurns(imageTurns())
-      const document = parseTurns(documentTurns())
-      if (image === null || document === null) {
-        setConfigError(ctx.t('history.invalid'))
-        return
-      }
+      const image = parseTurns(imageTurns()) ?? 0
+      const document = parseTurns(documentTurns()) ?? 0
 
       setConfigSaving(true)
       setConfigError('')
@@ -392,7 +401,15 @@ export default Plugin.define({
       control: JSX.Element
     }) => (
       <div style={ROW_STYLE}>
-        <div style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'min-width': 0 }}>
+        <div
+          style={{
+            display: 'flex',
+            'flex-direction': 'column',
+            gap: '3px',
+            'min-width': 0,
+            flex: '1 1 auto'
+          }}
+        >
           <span style={{ 'font-size': '13px', 'font-weight': 500 }}>{props.title}</span>
           <span style={MUTED_STYLE}>{props.description}</span>
         </div>
@@ -454,9 +471,7 @@ export default Plugin.define({
     ctx.add(SettingsPage, {
       id: SETTINGS_PAGE_ID,
       icon: USAGE_ICON,
-      get title() {
-        return ctx.t('settings.title')
-      },
+      title: 'Kiro',
       get entries() {
         return [
           {
@@ -552,48 +567,39 @@ export default Plugin.define({
                 title={ctx.t('history.image')}
                 description={ctx.t('history.image.description')}
                 control={
-                  <div style={INPUT_WRAP_STYLE}>
-                    <div style={INPUT_WIDTH_STYLE}>
-                      <ctx.ui.TextInput
-                        label={ctx.t('history.image')}
-                        value={imageTurns()}
-                        onInput={updateImageTurns}
-                        onSubmit={() => void saveHistory()}
-                        invalid={parseTurns(imageTurns()) === null}
-                        disabled={configSaving()}
-                      />
-                    </div>
-                    <span style={MUTED_STYLE}>{ctx.t('history.turns')}</span>
-                  </div>
+                  <ctx.ui.Menu
+                    label={turnLabel(parseTurns(imageTurns()) ?? 0)}
+                    items={turnItems(parseTurns(imageTurns()), (value) =>
+                      updateImageTurns(String(value))
+                    )}
+                    trigger="button"
+                    placement="bottom-end"
+                    disabled={configSaving()}
+                  />
                 }
               />
               <SettingRow
                 title={ctx.t('history.document')}
                 description={ctx.t('history.document.description')}
                 control={
-                  <div style={INPUT_WRAP_STYLE}>
-                    <div style={INPUT_WIDTH_STYLE}>
-                      <ctx.ui.TextInput
-                        label={ctx.t('history.document')}
-                        value={documentTurns()}
-                        onInput={updateDocumentTurns}
-                        onSubmit={() => void saveHistory()}
-                        invalid={parseTurns(documentTurns()) === null}
-                        disabled={configSaving()}
-                      />
-                    </div>
-                    <span style={MUTED_STYLE}>{ctx.t('history.turns')}</span>
-                  </div>
+                  <ctx.ui.Menu
+                    label={turnLabel(parseTurns(documentTurns()) ?? 0)}
+                    items={turnItems(parseTurns(documentTurns()), (value) =>
+                      updateDocumentTurns(String(value))
+                    )}
+                    trigger="button"
+                    placement="bottom-end"
+                    disabled={configSaving()}
+                  />
                 }
               />
-              <p style={MUTED_STYLE}>{ctx.t('history.help')}</p>
               <div style={SAVE_BAR_STYLE}>
                 <ctx.ui.Button
                   variant="contrast"
                   icon="check"
                   onClick={() => void saveHistory()}
                   busy={configSaving()}
-                  disabled={!historyDirty() || !historyValid()}
+                  disabled={!historyDirty()}
                 >
                   {ctx.t('history.save')}
                 </ctx.ui.Button>
@@ -611,9 +617,6 @@ export default Plugin.define({
                 <Show when={configError()}>
                   {(error) => <span style={ERROR_STYLE}>{error()}</span>}
                 </Show>
-                <Show when={!historyValid()}>
-                  <span style={ERROR_STYLE}>{ctx.t('history.invalid')}</span>
-                </Show>
               </div>
             </Show>
           </Section>
@@ -623,28 +626,24 @@ export default Plugin.define({
             title={ctx.t('placement.title')}
             description={ctx.t('placement.description')}
           >
-            <div style={{ display: 'flex', 'flex-direction': 'column' }}>
-              <For each={PLACEMENTS}>
-                {(placement, index) => (
-                  <div
-                    style={{
-                      padding: '10px 0',
-                      'border-top':
-                        index() === 0
-                          ? 'none'
-                          : '1px solid color-mix(in srgb, currentColor 8%, transparent)'
-                    }}
-                  >
+            <For each={PLACEMENTS}>
+              {(placement) => (
+                <SettingRow
+                  title={ctx.t(`placement.${placement}`)}
+                  description={ctx.t(`placement.${placement}.description`)}
+                  control={
                     <ctx.ui.Switch
                       label={ctx.t(`placement.${placement}`)}
-                      description={ctx.t(`placement.${placement}.description`)}
+                      hideLabel
                       checked={prefs.value[placement]}
-                      onChange={(checked) => prefs.set({ ...prefs.value, [placement]: checked })}
+                      onChange={(checked) => {
+                        prefs.set({ ...prefs.value, [placement]: checked })
+                      }}
                     />
-                  </div>
-                )}
-              </For>
-            </div>
+                  }
+                />
+              )}
+            </For>
           </Section>
         </div>
       )
