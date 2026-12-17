@@ -249,7 +249,7 @@ your Kiro consumption, so the plugin reports the credits instead.
 
 OpenCode Desktop never loads the CLI plugin, so the plugin ships a GUI part for it
 that reads the same RPC. It loads automatically when the plugin is in the global
-`opencode.json` `plugins` list. It requires OpenCode 2.6 or later (GUI contract 1.20),
+`opencode.json` `plugins` list. It requires OpenCode 2.6 or later (GUI contract 1.21),
 whose GUI plugin API is still marked experimental. The GUI part lives in `gui/` as
 plain CommonJS with a `plugin.toml` manifest, so it needs no build step.
 
@@ -322,7 +322,7 @@ run `bun run build` after a change and `/reload` OpenCode. The TUI part
 
 ```bash
 bun test            # unit tests
-bun run typecheck   # tsc --noEmit
+bun run typecheck   # tsc --noEmit, and gui/ against the Desktop plugin types
 bun run build       # dist/ for the server part (gui/ loads from source)
 ```
 

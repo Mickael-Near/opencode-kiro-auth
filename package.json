@@ -17,7 +17,7 @@
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node scripts/fix-esm-imports.mjs",
     "format": "prettier --write 'src/**/*.{ts,tsx}'",
     "test": "bun test",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p gui/tsconfig.json",
     "prepare": "husky"
   },
   "keywords": [
@@ -39,7 +39,7 @@
   "dependencies": {
     "@ai-sdk/openai-compatible": "^2.0.0",
     "@aws/codewhisperer-streaming-client": "^1.0.34",
-    "@opencode/plugin": "2.2.5",
+    "@opencode/plugin": "2.6.2",
     "libsql": "^0.5.29",
     "proper-lockfile": "^4.1.2",
     "zod": "^3.24.0"
