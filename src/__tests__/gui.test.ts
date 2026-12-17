@@ -26,11 +26,24 @@ plugin({
 })
 
 const pending: Promise<unknown>[] = []
+const delayed: Array<() => Promise<unknown>> = []
 ;(globalThis as any).task = {
   spawn: (callback: () => Promise<unknown>) => {
     pending.push(callback())
     return { cancel: () => {} }
+  },
+  delay: (_seconds: number, callback: () => Promise<unknown>) => {
+    delayed.push(callback)
+    return { cancel: () => {} }
   }
+}
+
+const settle = () => Promise.all(pending.splice(0))
+
+/** Runs the retries `task.delay` scheduled, as if their delay had passed. */
+async function runDelayed() {
+  const due = delayed.splice(0)
+  await Promise.all(due.map((callback) => callback()))
 }
 
 // A computed path keeps tsc from looking for declarations of the plain JS files.
@@ -62,8 +75,13 @@ function signal() {
 }
 
 async function setup(prefs: Prefs, rpc?: Rpc) {
+  delayed.splice(0)
   const items = new Map<string, any>()
-  const usageEvents = signal()
+  const serverEvents = new Map<string, ReturnType<typeof signal>>()
+  const onEvent = (prefix: string) => {
+    if (!serverEvents.has(prefix)) serverEvents.set(prefix, signal())
+    return serverEvents.get(prefix)!
+  }
   const prefsChanged = signal()
   let value = prefs
   let version = 0
@@ -75,7 +93,7 @@ async function setup(prefs: Prefs, rpc?: Rpc) {
   const OpenSettings = mock((_page: string) => {})
 
   const services: Record<string, unknown> = {
-    Server: { RpcAsync, OnEvent: () => usageEvents },
+    Server: { RpcAsync, OnEvent: onEvent },
     Sessions: { Routed: () => SESSION, List: () => [SESSION], RoutedChanged: signal() },
     Store: {
       Value: () => ({
@@ -109,7 +127,7 @@ async function setup(prefs: Prefs, rpc?: Rpc) {
     AddSlot: add('slot'),
     AddSettingsPage: add('settings')
   })
-  await Promise.all(pending.splice(0))
+  await settle()
 
   return {
     items,
@@ -117,13 +135,45 @@ async function setup(prefs: Prefs, rpc?: Rpc) {
     OpenSettings,
     setPrefs: (next: Prefs) => services.Store && (services.Store as any).Value().Set(next),
     push: (data: UsageSnapshot) =>
-      usageEvents.fire({ type: 'rpc.kiro.usage.updated', serverId: SESSION.serverId, data })
+      onEvent('rpc.kiro.usage.updated').fire({
+        type: 'rpc.kiro.usage.updated',
+        serverId: SESSION.serverId,
+        data
+      }),
+    reloadPlugin: async () => {
+      onEvent('plugin.updated').fire({ type: 'plugin.updated', serverId: SESSION.serverId })
+      await settle()
+    }
   }
 }
 
 const composerView = (items: Map<string, any>) =>
   items.get('composer').show({ sessionId: SESSION.id, directory: SESSION.directory })
 const titlebarView = (items: Map<string, any>) => items.get('titlebar').show()
+
+const VIEW = {
+  Memo: (_key: string, _version: unknown, build: () => unknown) => build(),
+  Handler: (handler: unknown) => handler,
+  dark: false
+}
+
+const renderSettings = (items: Map<string, any>) => items.get('settings').render(VIEW, {})
+
+function find(node: any, match: (node: any) => boolean): any {
+  if (!node || typeof node !== 'object') return undefined
+  if (match(node)) return node
+  for (const child of Object.values(node)) {
+    const found = find(child, match)
+    if (found) return found
+  }
+  return undefined
+}
+
+const historySelect = (items: Map<string, any>) =>
+  find(
+    renderSettings(items),
+    (node) => node.kind === 'select' && node.args[0].label === 'history.image'
+  )
 
 describe('kiro GUI plugin', () => {
   test('contributes every placement and a settings page', async () => {
@@ -200,31 +250,48 @@ describe('kiro GUI plugin', () => {
     expect(titlebarView(items)).toBeUndefined()
   })
 
-  test('saves an edited history window through the config RPC', async () => {
-    const { items, RpcAsync } = await setup({ composer: true, titlebar: false, bottom: false })
-    const view = {
-      Memo: (_key: string, _version: unknown, build: () => unknown) => build(),
-      Handler: (handler: unknown) => handler,
-      dark: false
-    }
-    const render = () => items.get('settings').render(view, {})
-    const find = (node: any, match: (node: any) => boolean): any => {
-      if (!node || typeof node !== 'object') return undefined
-      if (match(node)) return node
-      for (const child of Object.values(node)) {
-        const found = find(child, match)
-        if (found) return found
-      }
-      return undefined
-    }
-    const imageSelect = find(
-      render(),
-      (node) => node.kind === 'select' && node.args[0].label === 'history.image'
+  // During a server reload the Kiro RPCs are briefly unregistered.
+  test('retries until the server registers the Kiro RPCs', async () => {
+    let ready = false
+    const { items } = await setup({ composer: true, titlebar: false, bottom: false }, async (id) =>
+      ready
+        ? { ok: true, json: { output: id === 'kiro.config' ? CONFIG : SNAPSHOT } }
+        : { ok: false, status: 400, json: { message: `RPC is unavailable: ${id}` }, text: '' }
+    )
+    expect(historySelect(items)).toBeUndefined()
+
+    ready = true
+    await runDelayed()
+
+    expect(historySelect(items)).toBeDefined()
+    expect(composerView(items)).toMatchObject({ label: 'Kiro 1691.37/2000 (85%)' })
+  })
+
+  test('reloads the settings when the server reloads its plugins', async () => {
+    let ready = true
+    const { reloadPlugin, items } = await setup(
+      { composer: true, titlebar: false, bottom: false },
+      async (id) =>
+        ready
+          ? { ok: true, json: { output: id === 'kiro.config' ? CONFIG : SNAPSHOT } }
+          : { ok: false, status: 400, json: { message: `RPC is unavailable: ${id}` }, text: '' }
     )
 
-    imageSelect.args[0].onChange({ value: '2' })
+    ready = false
+    await reloadPlugin()
+    expect(historySelect(items)).toBeUndefined()
+
+    ready = true
+    await reloadPlugin()
+    expect(historySelect(items)).toBeDefined()
+  })
+
+  test('saves an edited history window through the config RPC', async () => {
+    const { items, RpcAsync } = await setup({ composer: true, titlebar: false, bottom: false })
+
+    historySelect(items).args[0].onChange({ value: '2' })
     const save = find(
-      render(),
+      renderSettings(items),
       (node) => node.kind === 'button' && node.args[0].text === 'history.save'
     )
     await save.args[0].onPress()

@@ -8,6 +8,9 @@ const SETTINGS_PAGE_ID = 'kiro'
 const INDICATOR_ID = 'usage'
 const ICON = 'kiro-usage'
 const USAGE_EVENT = 'rpc.kiro.usage.updated'
+const PLUGIN_EVENT = 'plugin.updated'
+const LOAD_RETRIES = 5
+const LOAD_RETRY_SECONDS = 2
 
 /**
  * Kiro credit quota and history settings in OpenCode Desktop.
@@ -56,6 +59,29 @@ module.exports = plugin.defineWindow((ctx) => {
     draft = { ...history }
   }
 
+  // The server registers the Kiro RPCs a moment after it starts loading the
+  // plugin, so a read during a reload fails. Retry a few times before showing
+  // the plugin as unavailable.
+  const load = async (where, attempt = 0) => {
+    const [usage, config] = await Promise.allSettled([
+      rpc(where, 'kiro.usage', 'get', {}),
+      rpc(where, 'kiro.config', 'get', {})
+    ])
+    if (target !== where) return
+    update(() => {
+      // Without the Kiro server part the RPC fails: hide the indicator.
+      snapshot = usage.status === 'fulfilled' ? usage.value : undefined
+      if (config.status === 'fulfilled') applyConfig(config.value)
+      else history = null
+      saved = false
+      saveError = ''
+    })
+    const failed = usage.status === 'rejected' || config.status === 'rejected'
+    if (failed && attempt < LOAD_RETRIES) {
+      task.delay(LOAD_RETRY_SECONDS, () => load(where, attempt + 1))
+    }
+  }
+
   // The desktop app may show sessions from several servers, such as a WSL
   // server on Windows, and only the one running the Kiro server part answers.
   // Read the quota from the routed session's server; on Home, where no session
@@ -66,27 +92,15 @@ module.exports = plugin.defineWindow((ctx) => {
     const next = { server: session.serverId, directory: session.directory }
     if (target && target.server === next.server && target.directory === next.directory) return
     target = next
-
-    task.spawn(async () => {
-      const where = next
-      const [usage, config] = await Promise.allSettled([
-        rpc(where, 'kiro.usage', 'get', {}),
-        rpc(where, 'kiro.config', 'get', {})
-      ])
-      if (target !== where) return
-      update(() => {
-        // Without the Kiro server part the RPC fails: hide the indicator.
-        snapshot = usage.status === 'fulfilled' ? usage.value : undefined
-        if (config.status === 'fulfilled') applyConfig(config.value)
-        else history = null
-        saved = false
-        saveError = ''
-      })
-    })
+    task.spawn(() => load(next))
   }
 
   prefs.Changed.Connect(() => changed.Fire())
   Sessions.RoutedChanged.Connect(retarget)
+  Server.OnEvent(PLUGIN_EVENT, { server: '*' }).Connect((event) => {
+    const where = target
+    if (where && event.serverId === where.server) task.spawn(() => load(where))
+  })
   Server.OnEvent(USAGE_EVENT, { server: '*' }).Connect((event) => {
     if (!target || event.serverId !== target.server) return
     const data = event.data && event.data.data ? event.data.data : event.data
