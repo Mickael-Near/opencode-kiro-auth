@@ -11,10 +11,10 @@
       "import": "./dist/index.js"
     },
     "./tui": "./src/tui.tsx",
-    "./gui-experimental": "./dist/kiro-desktop/gui-experimental.cjs"
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "scripts": {
-    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node scripts/fix-esm-imports.mjs && vite build",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node scripts/fix-esm-imports.mjs",
     "format": "prettier --write 'src/**/*.{ts,tsx}'",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
@@ -61,7 +61,6 @@
     }
   },
   "devDependencies": {
-    "@opencode/theme": "2.2.5",
     "@opentui/core": "0.8.0",
     "@opentui/solid": "0.8.0",
     "@types/node": "^20.0.0",
@@ -72,12 +71,11 @@
     "prettier": "^3.4.2",
     "prettier-plugin-organize-imports": "^4.1.0",
     "solid-js": "1.9.12",
-    "typescript": "^5.7.3",
-    "vite": "7.3.7",
-    "vite-plugin-solid": "2.11.15"
+    "typescript": "^5.7.3"
   },
   "files": [
     "dist",
+    "gui",
     "src/tui.tsx",
     "src/plugin/usage-label.ts",
     "src/plugin/usage-rpc.ts",

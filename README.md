@@ -249,8 +249,13 @@ your Kiro consumption, so the plugin reports the credits instead.
 
 OpenCode Desktop never loads the CLI plugin, so the plugin ships a GUI part for it
 that reads the same RPC. It loads automatically when the plugin is in the global
-`opencode.json` `plugins` list. It requires OpenCode 2.2 or later, whose GUI plugin
-API is still marked experimental.
+`opencode.json` `plugins` list. It requires OpenCode 2.6 or later (GUI contract 1.20),
+whose GUI plugin API is still marked experimental. The GUI part lives in `gui/` as
+plain CommonJS with a `plugin.toml` manifest, so it needs no build step.
+
+On first launch the app asks to enable the plugin and lists the one capability it
+requests, `server-write`, which `Server.RpcAsync` needs to call the Kiro RPCs. It asks
+again whenever a file in `gui/` changes.
 
 Settings > Kiro toggles three placements independently, and clicking any of them opens
 that page:
@@ -260,23 +265,24 @@ that page:
 - A pill in the titlebar, visible on every screen.
 - A strip at the bottom of the window, above the toasts.
 
-All three switch to a warning icon from 90% of the allowance, like the terminal footer.
+The composer pill and the bottom strip turn to the warning color from 90% of the
+allowance, like the terminal footer.
 The figures come from the server of the session on screen, and stay put on Home.
 
 The desktop app reads GUI plugins only from its own background server. When sessions
 run on another server, such as a WSL distro on Windows, that server loads the Kiro
 plugin but the app never asks it for the GUI. List the GUI on its own in the app's
 `opencode.json` too (`%USERPROFILE%\.config\opencode\opencode.jsonc` on Windows),
-pointing at the `dist/kiro-desktop` directory of the built clone:
+pointing at the `gui` directory of the clone:
 
 ```jsonc
 {
-  "plugins": [{ "package": "D:\\path\\to\\opencode-kiro-auth\\dist\\kiro-desktop" }]
+  "plugins": [{ "package": "D:\\path\\to\\opencode-kiro-auth\\gui" }]
 }
 ```
 
-That directory holds only the GUI bundle, so the app's own server runs no Kiro code
-and keeps no second account database.
+That directory holds only the GUI part, with its `plugin.toml` at the root, so the app's
+own server runs no Kiro code and keeps no second account database.
 
 ## Setup
 
@@ -317,7 +323,7 @@ run `bun run build` after a change and `/reload` OpenCode. The TUI part
 ```bash
 bun test            # unit tests
 bun run typecheck   # tsc --noEmit
-bun run build       # dist/ for the server and Desktop parts
+bun run build       # dist/ for the server part (gui/ loads from source)
 ```
 
 The pre-commit hook runs Prettier through `bunx lint-staged`, so Bun must be on the

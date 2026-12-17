@@ -1,128 +1,158 @@
+import { plugin } from 'bun'
 import { describe, expect, mock, test } from 'bun:test'
-import type { ConfigSnapshot } from '../plugin/config-rpc.js'
+import { formatUsageLabel, isUsageWarning } from '../plugin/usage-label.js'
 import type { UsageSnapshot } from '../plugin/usage-rpc.js'
 
-// src/gui.tsx is compiled by vite-plugin-solid for the desktop app. Bun only
-// needs the JSX factory to exist, since these tests never mount the views.
-mock.module('solid-js/jsx-dev-runtime', () => ({ jsxDEV: () => null, Fragment: null }))
+// gui/ is plain CommonJS that OpenCode Desktop loads as is. The host provides
+// `@opencode/plugin`, `@opencode/ui` and the `task` global; these stand-ins
+// record what the plugin contributes without drawing anything. They are
+// virtual modules because the npm `@opencode/plugin` has no `require` export.
+const UI_KINDS = ['row', 'col', 'box', 'text', 'pill', 'metric', 'badge', 'button', 'switch']
+const UI_NODES = ['select', 'settingsRow', 'settingsList', ...UI_KINDS]
+plugin({
+  name: 'opencode-desktop-host',
+  setup(build) {
+    build.module('@opencode/plugin', () => ({
+      loader: 'object',
+      exports: { defineWindow: (setup: unknown) => setup }
+    }))
+    build.module('@opencode/ui', () => ({
+      loader: 'object',
+      exports: Object.fromEntries(
+        UI_NODES.map((kind) => [kind, (...args: unknown[]) => ({ kind, args })])
+      )
+    }))
+  }
+})
 
-const { default: guiPlugin } = await import('../gui.js')
-const { createRoot } = await import('solid-js')
+const pending: Promise<unknown>[] = []
+;(globalThis as any).task = {
+  spawn: (callback: () => Promise<unknown>) => {
+    pending.push(callback())
+    return { cancel: () => {} }
+  }
+}
+
+// A computed path keeps tsc from looking for declarations of the plain JS files.
+const GUI_DIR = '../../gui/'
+const { default: setupWindow } = (await import(`${GUI_DIR}init.js`)) as {
+  default: (ctx: unknown) => void
+}
+const { default: format } = (await import(`${GUI_DIR}format.js`)) as {
+  default: { formatUsageLabel: typeof formatUsageLabel; isUsageWarning: typeof isUsageWarning }
+}
 
 const SNAPSHOT: UsageSnapshot = { used: 1691.37, limit: 2000, pct: 85, connected: true }
 const WARNING_SNAPSHOT: UsageSnapshot = { used: 1900, limit: 2000, pct: 95, connected: true }
-const CONFIG: ConfigSnapshot = { historyImageTurns: 0, historyDocumentTurns: 0 }
-
-const SESSION_LOCATION = { directory: '/workspace' }
+const CONFIG = { historyImageTurns: 0, historyDocumentTurns: 0 }
+const SESSION = { id: 'ses_1', serverId: 'wsl', directory: '/workspace' }
 
 type Prefs = { composer: boolean; titlebar: boolean; bottom: boolean }
-type Get = (input: object, options: { location: unknown }) => Promise<UsageSnapshot>
+type Rpc = (id: string, method: string, input: unknown, options: unknown) => Promise<unknown>
 
-function makeContext(
-  prefs: Prefs,
-  get: Get = async () => SNAPSHOT
-): {
-  context: any
-  items: Map<string, any>
-  push: (snapshot: UsageSnapshot) => void
-  stored: () => Prefs
-} {
-  const items = new Map<string, any>()
-  let handler: ((event: { data: UsageSnapshot }) => void) | undefined
-  let value = prefs
-
-  // The quota comes from the routed session's server, not from `ctx.client`:
-  // on Windows the desktop app's own server is not the WSL one running Kiro.
-  const SESSION = {
-    location: SESSION_LOCATION,
-    server: {
-      client: {
-        rpc: (definition: { id?: string }) =>
-          definition?.id === 'kiro.config'
-            ? {
-                get: async () => CONFIG,
-                set: async (input: Partial<ConfigSnapshot>) => ({ ...CONFIG, ...input })
-              }
-            : {
-                get,
-                events: {
-                  on: (_name: string, listener: (event: { data: UsageSnapshot }) => void) => {
-                    handler = listener
-                    return () => {
-                      handler = undefined
-                    }
-                  }
-                }
-              }
-      }
-    }
-  }
-
-  const context = {
-    stores: {
-      prefs: {
-        get value() {
-          return value
-        },
-        set: (next: Prefs) => {
-          value = next
-        }
-      }
-    },
-    sessions: { current: () => SESSION },
-    t: (key: string) => key,
-    layout: { settings: mock(() => {}) },
-    add: (registry: { id: string }, item: unknown) => {
-      items.set(registry.id, item)
-      return () => items.delete(registry.id)
-    }
-  }
-
+function signal() {
+  const listeners: Array<(...args: any[]) => void> = []
   return {
-    context,
-    items,
-    push: (snapshot) => handler?.({ data: snapshot }),
-    stored: () => value
+    Connect: (listener: (...args: any[]) => void) => {
+      listeners.push(listener)
+      return { Connected: true, Disconnect: () => {} }
+    },
+    fire: (...args: any[]) => listeners.forEach((listener) => listener(...args))
   }
 }
 
-async function setup(prefs: Prefs, get?: Get) {
-  const harness = makeContext(prefs, get)
-  createRoot(() => guiPlugin.setup!(harness.context))
-  await Bun.sleep(0)
-  return harness
+async function setup(prefs: Prefs, rpc?: Rpc) {
+  const items = new Map<string, any>()
+  const usageEvents = signal()
+  const prefsChanged = signal()
+  let value = prefs
+  let version = 0
+
+  const RpcAsync = mock<Rpc>(
+    rpc ??
+      (async (id) => ({ ok: true, json: { output: id === 'kiro.config' ? CONFIG : SNAPSHOT } }))
+  )
+  const OpenSettings = mock((_page: string) => {})
+
+  const services: Record<string, unknown> = {
+    Server: { RpcAsync, OnEvent: () => usageEvents },
+    Sessions: { Routed: () => SESSION, List: () => [SESSION], RoutedChanged: signal() },
+    Store: {
+      Value: () => ({
+        Get: () => value,
+        Set: (next: Prefs) => {
+          value = next
+          version++
+          prefsChanged.fire(next)
+        },
+        Version: () => version,
+        Changed: prefsChanged
+      })
+    },
+    Layout: { OpenSettings },
+    I18n: { T: (key: string) => key, Locale: () => ({ id: 'en' }) }
+  }
+
+  const add = (kind: string) => (spec: any) => {
+    items.set(kind, spec)
+    return { Withdraw: () => {}, Refresh: () => {} }
+  }
+
+  setupWindow({
+    GetService: (name: string) => services[name],
+    CreateSignal: () => {
+      let fires = 0
+      return { Fire: () => fires++, Version: () => fires, Connect: () => {} }
+    },
+    AddComposerPill: add('composer'),
+    AddTitlebarItem: add('titlebar'),
+    AddSlot: add('slot'),
+    AddSettingsPage: add('settings')
+  })
+  await Promise.all(pending.splice(0))
+
+  return {
+    items,
+    RpcAsync,
+    OpenSettings,
+    setPrefs: (next: Prefs) => services.Store && (services.Store as any).Value().Set(next),
+    push: (data: UsageSnapshot) =>
+      usageEvents.fire({ type: 'rpc.kiro.usage.updated', serverId: SESSION.serverId, data })
+  }
 }
 
 const composerView = (items: Map<string, any>) =>
-  items.get('composer-pill').show({ session: {}, screen: {} })
-const titlebarView = (items: Map<string, any>) => items.get('titlebar-item')()
+  items.get('composer').show({ sessionId: SESSION.id, directory: SESSION.directory })
+const titlebarView = (items: Map<string, any>) => items.get('titlebar').show()
 
 describe('kiro GUI plugin', () => {
   test('contributes every placement and a settings page', async () => {
     const { items } = await setup({ composer: true, titlebar: false, bottom: false })
 
-    expect([...items.keys()].sort()).toEqual([
-      'composer-pill',
-      'settings-page',
-      'slot',
-      'titlebar-item'
-    ])
+    expect([...items.keys()].sort()).toEqual(['composer', 'settings', 'slot', 'titlebar'])
   })
 
   test('indexes the image and PDF history settings in search', async () => {
     const { items } = await setup({ composer: true, titlebar: false, bottom: false })
-    const entries = items.get('settings-page').entries as Array<{ id: string }>
+    const entries = items.get('settings').entries as Array<{ id: string }>
 
     expect(entries.map((entry) => entry.id)).toEqual(
       expect.arrayContaining(['history-image-turns', 'history-document-turns'])
     )
   })
 
-  test("asks the routed session's server for the quota at its location", async () => {
-    const get = mock<Get>(async () => SNAPSHOT)
-    await setup({ composer: true, titlebar: false, bottom: false }, get)
+  test("asks the routed session's server for the quota at its directory", async () => {
+    const { RpcAsync } = await setup({ composer: true, titlebar: false, bottom: false })
 
-    expect(get).toHaveBeenCalledWith({}, expect.objectContaining({ location: SESSION_LOCATION }))
+    expect(RpcAsync).toHaveBeenCalledWith(
+      'kiro.usage',
+      'get',
+      {},
+      {
+        server: SESSION.serverId,
+        directory: SESSION.directory
+      }
+    )
   })
 
   test('shows the quota only where the user enabled it', async () => {
@@ -133,12 +163,12 @@ describe('kiro GUI plugin', () => {
   })
 
   test('follows a placement switched on in the settings', async () => {
-    const { context, items } = await setup({ composer: false, titlebar: false, bottom: false })
+    const { items, setPrefs } = await setup({ composer: false, titlebar: false, bottom: false })
 
-    context.stores.prefs.set({ composer: false, titlebar: true, bottom: false })
+    setPrefs({ composer: false, titlebar: true, bottom: false })
 
     expect(composerView(items)).toBeUndefined()
-    expect(titlebarView(items)).toMatchObject({ id: 'usage', label: 'Kiro 1691.37/2000 (85%)' })
+    expect(titlebarView(items)).toMatchObject({ label: 'Kiro 1691.37/2000 (85%)' })
   })
 
   test('applies pushed updates and flags a nearly spent allowance', async () => {
@@ -146,28 +176,83 @@ describe('kiro GUI plugin', () => {
 
     push(WARNING_SNAPSHOT)
 
-    expect(composerView(items)).toMatchObject({
-      label: 'Kiro 1900/2000 (95%)',
-      tone: 'warning',
-      icon: 'warning'
-    })
+    expect(composerView(items)).toMatchObject({ label: 'Kiro 1900/2000 (95%)', tone: 'warning' })
   })
 
   test('opens its settings page from the indicator', async () => {
-    const { context, items } = await setup({ composer: true, titlebar: false, bottom: false })
+    const { items, OpenSettings } = await setup({ composer: true, titlebar: false, bottom: false })
 
-    composerView(items).run()
+    items.get('composer').run()
 
-    expect(context.layout.settings).toHaveBeenCalledWith('kiro')
+    expect(OpenSettings).toHaveBeenCalledWith('kiro')
   })
 
-  // Without the server plugin the RPC rejects; the indicator must stay hidden.
+  // Without the server plugin the RPC fails; the indicator must stay hidden.
   test('stays hidden while the server plugin is unavailable', async () => {
-    const { items } = await setup({ composer: true, titlebar: true, bottom: true }, async () => {
-      throw new Error('RPC is unavailable: kiro.usage')
-    })
+    const { items } = await setup({ composer: true, titlebar: true, bottom: true }, async () => ({
+      ok: false,
+      status: 400,
+      json: { type: 'rpc.unavailable', message: 'RPC is unavailable: kiro.usage' },
+      text: ''
+    }))
 
     expect(composerView(items)).toBeUndefined()
     expect(titlebarView(items)).toBeUndefined()
+  })
+
+  test('saves an edited history window through the config RPC', async () => {
+    const { items, RpcAsync } = await setup({ composer: true, titlebar: false, bottom: false })
+    const view = {
+      Memo: (_key: string, _version: unknown, build: () => unknown) => build(),
+      Handler: (handler: unknown) => handler,
+      dark: false
+    }
+    const render = () => items.get('settings').render(view, {})
+    const find = (node: any, match: (node: any) => boolean): any => {
+      if (!node || typeof node !== 'object') return undefined
+      if (match(node)) return node
+      for (const child of Object.values(node)) {
+        const found = find(child, match)
+        if (found) return found
+      }
+      return undefined
+    }
+    const imageSelect = find(
+      render(),
+      (node) => node.kind === 'select' && node.args[0].label === 'history.image'
+    )
+
+    imageSelect.args[0].onChange({ value: '2' })
+    const save = find(
+      render(),
+      (node) => node.kind === 'button' && node.args[0].text === 'history.save'
+    )
+    await save.args[0].onPress()
+
+    expect(RpcAsync).toHaveBeenCalledWith(
+      'kiro.config',
+      'set',
+      { historyImageTurns: 2, historyDocumentTurns: 0 },
+      { server: SESSION.serverId, directory: SESSION.directory }
+    )
+  })
+})
+
+// gui/format.js cannot import the TypeScript label helpers, so it repeats them.
+describe('gui/format.js', () => {
+  const cases: Array<UsageSnapshot | undefined> = [
+    undefined,
+    { used: 0, limit: 0, pct: 0, connected: true },
+    { used: 12, limit: 0, pct: 0, connected: true },
+    { used: 10, limit: 1000, pct: 1, connected: false },
+    SNAPSHOT,
+    WARNING_SNAPSHOT,
+    { ...SNAPSHOT, resetAt: Date.now() + 5 * 86_400_000 },
+    { ...SNAPSHOT, resetAt: Date.now() - 1000 }
+  ]
+
+  test.each(cases.map((snapshot) => [snapshot]))('matches usage-label.ts for %p', (snapshot) => {
+    expect(format.formatUsageLabel(snapshot)).toBe(formatUsageLabel(snapshot))
+    expect(format.isUsageWarning(snapshot)).toBe(isUsageWarning(snapshot))
   })
 })
